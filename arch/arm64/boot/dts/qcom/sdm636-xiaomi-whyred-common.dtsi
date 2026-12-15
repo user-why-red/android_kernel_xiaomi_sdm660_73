@@ -5,6 +5,7 @@
 #include "sdm636.dtsi"
 #include "pm660.dtsi"
 #include "pm660l.dtsi"
+#include <dt-bindings/arm/qcom,ids.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/input/gpio-keys.h>
@@ -16,6 +17,12 @@
 
 / {
 	chassis-type = "handset";
+
+	qcom,msm-id = <QCOM_ID_SDM636 0>;
+	qcom,board-id = <0x30008 0>;
+	qcom,pmic-id = <0x1001b 0x101011a 0x0 0x0>,
+		       <0x1001b 0x201011a 0x0 0x0>,
+		       <0x1001b 0x102001a 0x0 0x0>;
 
 	aliases {
 		serial0 = &blsp1_uart2; /* Debug UART */

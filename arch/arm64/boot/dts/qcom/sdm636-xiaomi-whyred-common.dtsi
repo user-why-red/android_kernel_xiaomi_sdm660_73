@@ -35,6 +35,7 @@
 		charge-full-design-microamp-hours = <4000000>;
 		voltage-min-design-microvolt = <3400000>;
 		voltage-max-design-microvolt = <4408000>;
+		constant-charge-voltage-max-microvolt = <4400000>;
 	};
 
 	chosen {

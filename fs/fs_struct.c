@@ -182,9 +182,17 @@ EXPORT_SYMBOL_GPL(unshare_fs_struct);
  * fs_struct state by reverting to nullfs. Every kworker that does
  * lookups after this point will fail. Every usermodehelper call will
  * fail. Tough luck but let's be kind and emit a warning to userspace.
+ *
+ * The state is only stale once no thread of PID 1 uses it anymore.
+ * Android's init unshares its mount namespace from the main thread
+ * while other threads, such as the property service, keep running on
+ * the shared fs_struct; pulling their root from under them breaks
+ * them, so leave the state alone while it is still shared.
  */
 static inline void validate_fs_switch(struct fs_struct *old_fs)
 {
+	bool shared;
+
 	might_sleep();
 
 	if (likely(current->pid != 1))
@@ -192,6 +200,16 @@ static inline void validate_fs_switch(struct fs_struct *old_fs)
 	/* @old_fs may be dangling but for comparison it's fine */
 	if (old_fs != userspace_init_fs)
 		return;
+
+	/* One reference is held by userspace_init_fs itself. */
+	read_seqlock_excl(&old_fs->seq);
+	shared = old_fs->users > 1;
+	read_sequnlock_excl(&old_fs->seq);
+	if (shared) {
+		pr_warn("VFS: Pid 1 stopped sharing filesystem state, still used by its threads\n");
+		return;
+	}
+
 	pr_warn("VFS: Pid 1 stopped sharing filesystem state\n");
 	set_fs_root(userspace_init_fs, &init_fs.root);
 	set_fs_pwd(userspace_init_fs, &init_fs.root);

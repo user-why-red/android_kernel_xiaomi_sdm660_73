@@ -980,8 +980,8 @@ EXPORT_SYMBOL_GPL(is_ashmem_file);
  * @name: A pointer to a buffer of at least ASHMEM_FULL_NAME_LEN + 1 (for the NULL terminator).
  *
  * This function populates @name with the name of a given ashmem file. If the name has not been
- * set yet, the buffer is populated with "/dev/ashmem". Otherwise, it is populated with
- * "/dev/ashmem/name". If the file is not an ashmem file, -EINVAL is returned and the buffer is
+ * set yet, the buffer is populated with "dev/ashmem". Otherwise, it is populated with
+ * "dev/ashmem/name". If the file is not an ashmem file, -EINVAL is returned and the buffer is
  * not touched.
  */
 int ashmem_area_name(struct file *file, char *name)
@@ -997,11 +997,11 @@ int ashmem_area_name(struct file *file, char *name)
 	mutex_unlock(&ashmem_mutex);
 
 	/*
-	 * If the name hasn't been set, the Rust driver will return /dev/ashmem (i.e. it removes
-	 * the trailing /, so lets do that here.
+	 * If the name hasn't been set, the Rust driver will return dev/ashmem, without the
+	 * trailing / of the prefix, so do that here as well.
 	 */
 	if (name[ASHMEM_NAME_PREFIX_LEN] == '\0')
-		name[ASHMEM_NAME_PREFIX_LEN] = '\0';
+		name[ASHMEM_NAME_PREFIX_LEN - 1] = '\0';
 
 	return 0;
 }

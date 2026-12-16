@@ -33,4 +33,6 @@ int ashmem_area_name(struct file *file, char *name);
 long ashmem_area_size(struct file *file);
 struct file *ashmem_area_vmfile(struct file *file);
 
+long ashmem_memfd_ioctl(struct file *file, unsigned int cmd, unsigned long arg);
+
 #endif	/* _LINUX_ASHMEM_H */

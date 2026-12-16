@@ -28,6 +28,7 @@
 	aliases {
 		serial0 = &blsp1_uart2; /* Debug UART */
 		serial1 = &blsp2_uart1; /* Bluetooth UART */
+		spi7 = &blsp_spi7; /* IR LED */
 	};
 
 	battery: battery {
@@ -269,6 +270,17 @@
 			reg = <0x11>;
 			syna,sensor-type = <1>;
 		};
+	};
+};
+
+&blsp_spi7 {
+	status = "okay";
+
+	irled@1 {
+		compatible = "ir-spi-led";
+		reg = <1>;
+
+		spi-max-frequency = <1000000>;
 	};
 };
 

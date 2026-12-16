@@ -39,6 +39,13 @@ patternProperties:
         $ref: /schemas/types.yaml#/definitions/uint32
         description: Node from which the requests are expected.
 
+      qcom,vmid:
+        $ref: /schemas/types.yaml#/definitions/uint32
+        description: |
+          VMID of the remote processor. On platforms where the remote can
+          only access memory assigned to it, the memory of each client in
+          this node is assigned from HLOS to this VM.
+
       "#address-cells":
         const: 1
 

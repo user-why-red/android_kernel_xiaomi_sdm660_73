@@ -6,6 +6,7 @@
 #include <linux/of.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/device.h>
+#include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/platform_device.h>
 #include <linux/net.h>
 #include <linux/soc/qcom/qmi.h>
@@ -20,6 +21,7 @@ struct memshare_client {
 	u32 qrtr_node;
 	u32 size;
 	phys_addr_t phy_addr;
+	u64 perms;
 };
 
 struct memshare {
@@ -369,13 +371,55 @@ static struct qmi_msg_handler memshare_handlers[] = {
 	{ /* sentinel */ }
 };
 
+static int memshare_assign(struct memshare *share, struct memshare_client *client,
+			   u32 vmid)
+{
+	struct qcom_scm_vmperm perm = {
+		.vmid = vmid,
+		.perm = QCOM_SCM_PERM_RW,
+	};
+	int ret;
+
+	client->perms = BIT(QCOM_SCM_VMID_HLOS);
+	ret = qcom_scm_assign_mem(client->phy_addr, client->size, &client->perms,
+				  &perm, 1);
+	if (ret)
+		dev_err(share->dev, "failed to assign memory of client %d to VM %d: %d\n",
+			client->id, vmid, ret);
+
+	return ret;
+}
+
+static void memshare_reclaim(struct memshare *share)
+{
+	struct qcom_scm_vmperm perm = {
+		.vmid = QCOM_SCM_VMID_HLOS,
+		.perm = QCOM_SCM_PERM_RW,
+	};
+	struct memshare_client *client;
+	int i, ret;
+
+	for (i = 0; i < share->client_cnt; i++) {
+		client = share->clients[i];
+		if (!client->perms || client->perms == BIT(QCOM_SCM_VMID_HLOS))
+			continue;
+
+		ret = qcom_scm_assign_mem(client->phy_addr, client->size,
+					  &client->perms, &perm, 1);
+		if (ret)
+			dev_err(share->dev, "failed to reclaim memory of client %d: %d\n",
+				client->id, ret);
+	}
+}
+
 static int memshare_probe_dt(struct memshare *share)
 {
 	struct device_node *np = share->dev->of_node;
 	struct device_node *proc_node = NULL, *client_node = NULL, *mem_node = NULL;
 	struct reserved_mem *rmem;
 	int ret = 0;
-	u32 proc_id, qrtr_node;
+	u32 proc_id, qrtr_node, vmid;
+	bool has_vmid;
 	struct memshare_client *client;
 	phandle legacy_client = 0;
 
@@ -391,6 +435,15 @@ static int memshare_probe_dt(struct memshare *share)
 		ret = of_property_read_u32(proc_node, "qcom,qrtr-node", &qrtr_node);
 		if (ret)
 			goto error;
+
+		ret = of_property_read_u32(proc_node, "qcom,vmid", &vmid);
+		if (ret && ret != -EINVAL)
+			goto error;
+		has_vmid = !ret;
+		if (has_vmid && !qcom_scm_is_available()) {
+			ret = -EPROBE_DEFER;
+			goto error;
+		}
 
 		for_each_available_child_of_node(proc_node, client_node) {
 			if (share->client_cnt >= MEMSHARE_MAX_CLIENTS) {
@@ -423,6 +476,12 @@ static int memshare_probe_dt(struct memshare *share)
 
 				client->phy_addr = rmem->base;
 				client->size = rmem->size;
+
+				if (has_vmid) {
+					ret = memshare_assign(share, client, vmid);
+					if (ret)
+						goto error;
+				}
 			}
 
 			if (client_node->phandle == legacy_client)
@@ -471,6 +530,7 @@ static int memshare_probe(struct platform_device *pdev)
 
 error:
 	qmi_handle_release(&share->qmi);
+	memshare_reclaim(share);
 	return ret;
 }
 
@@ -479,6 +539,7 @@ static void memshare_remove(struct platform_device *pdev)
 	struct memshare *share = dev_get_drvdata(&pdev->dev);
 
 	qmi_handle_release(&share->qmi);
+	memshare_reclaim(share);
 }
 
 static const struct of_device_id memshare_of_match[] = {

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0
+config ASHMEM
+	bool "Enable the Anonymous Shared Memory Subsystem"
+	depends on SHMEM
+	help
+	  The ashmem subsystem is a new shared memory allocator, similar to
+	  POSIX SHM but with different behavior and sporting a simpler
+	  file-based API.
+
+	  It is, in theory, a good memory allocator for low-memory devices,
+	  because it can discard shared memory units when under memory pressure.
+
+# Only the C implementation of ashmem is carried in this tree, the Rust one
+# and its ASHMEM_RUST switch are not. ASHMEM_C is kept so that the memfd
+# compatibility shim depends on the same symbol as in the Android Common
+# Kernel.
+config ASHMEM_C
+	def_bool ASHMEM

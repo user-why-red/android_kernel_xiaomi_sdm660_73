@@ -12,6 +12,7 @@
 #include <dt-bindings/input/qcom,spmi-haptics.h>
 #include <dt-bindings/leds/common.h>
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+#include <dt-bindings/soc/qcom,memshare.h>
 
 /delete-node/ &zap_shader_region;
 
@@ -127,6 +128,37 @@
 		regulator-boot-on;
 	};
 
+	memshare {
+		compatible = "qcom,memshare";
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		mpss@0 {
+			reg = <MEMSHARE_PROC_MPSS_V01>;
+			qcom,qrtr-node = <0>;
+			qcom,vmid = <QCOM_SCM_VMID_MSS_MSA>;
+
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			gps@0 {
+				reg = <0>;
+				memory-region = <&memshare_gps_mem>;
+			};
+
+			diag@1 {
+				reg = <1>;
+				memory-region = <&memshare_diag_mem>;
+			};
+
+			ftm@2 {
+				reg = <2>;
+				memory-region = <&memshare_ftm_mem>;
+			};
+		};
+	};
+
 	reserved-memory {
 		#address-cells = <2>;
 		#size-cells = <2>;
@@ -154,6 +186,28 @@
 		zap_shader_region: gpu-zap-mem@fbc00000 {
 			compatible = "shared-dma-pool";
 			reg = <0x0 0xfbc00000 0x0 0x2000>;
+			no-map;
+		};
+
+		/* Client sizes from the downstream memshare node */
+		memshare_gps_mem: memshare-gps {
+			size = <0x0 0x200000>;
+			alloc-ranges = <0x0 0x80000000 0x0 0x80000000>;
+			alignment = <0x0 0x100000>;
+			no-map;
+		};
+
+		memshare_diag_mem: memshare-diag {
+			size = <0x0 0xf00000>;
+			alloc-ranges = <0x0 0x80000000 0x0 0x80000000>;
+			alignment = <0x0 0x100000>;
+			no-map;
+		};
+
+		memshare_ftm_mem: memshare-ftm {
+			size = <0x0 0x300000>;
+			alloc-ranges = <0x0 0x80000000 0x0 0x80000000>;
+			alignment = <0x0 0x100000>;
 			no-map;
 		};
 	};

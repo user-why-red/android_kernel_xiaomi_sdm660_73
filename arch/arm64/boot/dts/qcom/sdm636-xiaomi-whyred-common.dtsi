@@ -315,6 +315,10 @@
 	};
 };
 
+&lpass_codec {
+	status = "okay";
+};
+
 &mdss {
 	status = "okay";
 };
@@ -391,6 +395,21 @@
 };
 
 &pm660_rradc {
+	status = "okay";
+};
+
+&pm660l_codec {
+	vdd-cdc-io-supply = <&vreg_s4a_2p04>;
+	vdd-cdc-tx-rx-cx-supply = <&vreg_s4a_2p04>;
+	vdd-micbias-supply = <&vreg_l7b_3p125>;
+
+	qcom,micbias-lvl = <2600>;
+	qcom,micbias1-ext-cap;
+	qcom,hphl-jack-type-normally-open;
+	qcom,gnd-jack-type-normally-open;
+	qcom,mbhc-vthreshold-low = <75 225 450 500 500>;
+	qcom,mbhc-vthreshold-high = <75 225 450 500 500>;
+
 	status = "okay";
 };
 

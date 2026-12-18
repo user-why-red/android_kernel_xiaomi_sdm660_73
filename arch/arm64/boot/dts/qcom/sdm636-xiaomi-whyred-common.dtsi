@@ -273,6 +273,24 @@
 	};
 };
 
+&blsp_i2c6 {
+	status = "okay";
+
+	tas2557: audio-codec@4c {
+		compatible = "ti,tas2557";
+		reg = <0x4c>;
+		#sound-dai-cells = <0>;
+
+		reset-gpios = <&tlmm 77 GPIO_ACTIVE_LOW>;
+		interrupts-extended = <&tlmm 73 IRQ_TYPE_LEVEL_HIGH>;
+
+		vbat-supply = <&vph_pwr>;
+		iovdd-supply = <&vreg_l6b_1p8>;
+		avdd-supply = <&vreg_l6b_1p8>;
+		dvdd-supply = <&vreg_l6b_1p8>;
+	};
+};
+
 &blsp_spi7 {
 	status = "okay";
 
@@ -542,6 +560,12 @@
 			regulator-enable-ramp-delay = <250>;
 			regulator-allow-set-load;
 			regulator-system-load = <800000>;
+		};
+
+		vreg_l6b_1p8: l6 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-enable-ramp-delay = <250>;
 		};
 
 		vreg_l7b_3p125: l7 {

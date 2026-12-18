@@ -456,6 +456,10 @@
 	status = "okay";
 };
 
+&rmtfs_mem {
+	qcom,use-guard-pages;
+};
+
 &rpm_requests {
 	regulators-0 {
 		compatible = "qcom,rpm-pm660l-regulators";

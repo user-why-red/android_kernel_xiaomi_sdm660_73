@@ -701,7 +701,7 @@
 			"Digital LPASS_PDM_TX", "PDM_TX",
 			"AMIC1", "MIC BIAS External1",
 			"AMIC2", "MIC BIAS External2",
-			"ASI2", "Primary MI2S Playback";
+			"ASI1", "Primary MI2S Playback";
 
 	mm1-dai-link {
 		link-name = "MultiMedia1";

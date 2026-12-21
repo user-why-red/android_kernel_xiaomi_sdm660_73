@@ -177,6 +177,8 @@
 #define TAS2557_FORMAT_LEFT_J		(0x3 << 5)
 #define TAS2557_FORMAT_MONO_PCM		(0x4 << 5)
 #define TAS2557_FORMAT_MASK		(0x7 << 5)
+/* ASIx_DAC_FORMAT_REG bit 0: tri-state DOUT for unused BCLK cycles */
+#define TAS2557_ASI_DOUT_TRISTATE	BIT(0)
 
 /* ASI word length field in ASIx_DAC_FORMAT_REG bits [4:3] */
 #define TAS2557_WORDLENGTH_16BIT	(0x0 << 3)

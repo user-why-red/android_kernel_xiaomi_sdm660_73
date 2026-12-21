@@ -133,12 +133,21 @@ struct tas2557_priv {
 	unsigned int sample_rate;
 
 	/*
-	 * Cached ASI data-slot offset in BCLK cycles.  Computed in
-	 * hw_params()/set_tdm_slot() and re-applied in tas2557_enable()
-	 * after the SW reset in tas2557_set_program() wipes the ASI
-	 * offset registers.
+	 * ASI1 format bits from set_fmt() and word length from hw_params().
+	 * The SW reset in tas2557_set_program() wipes the ASI registers, so
+	 * tas2557_set_program() programs them again from these.
+	 */
+	unsigned int asi_fmt;
+	unsigned int asi_width;
+
+	/*
+	 * Cached ASI data-slot offset in BCLK cycles, for a right channel
+	 * device or a TDM slot (asi_offset_set).  tas2557_enable() applies
+	 * it again after the SW reset.  A left channel device on plain I2S
+	 * leaves the offset at its reset value, as the TI driver does.
 	 */
 	unsigned int asi_offset;
+	bool asi_offset_set;
 	int tdm_slot_width;
 
 	/* Health tracking */
@@ -181,28 +190,16 @@ static const unsigned int tas2557_irq_config[] = {
 };
 
 /*
- * Startup sequence - power up Class-D, Boost, DSP/PLL clocks.
- * The ASI2 pin/divider setup (GPIO5-8) is the pin configuration from the
- * TI reference sequence; both ASI interfaces are enabled and configured
- * identically, and the board wiring determines which one carries audio.
- * PLL configuration is NOT done here; it comes from the firmware PLL
- * block loaded by tas2557_set_program() before this sequence runs.
+ * Startup sequence - power up Class-D, Boost, DSP/PLL clocks, identical
+ * to the TI Android driver (p_tas2557_startup_data).  Audio comes in on
+ * ASI1 (DIN, BCLK on GPIO1, WCLK on GPIO2).  The PLL is not set up
+ * here.  It comes from the firmware PLL block that tas2557_set_program()
+ * loads before this sequence runs.
  */
 static const unsigned int tas2557_startup_data[] = {
 	TAS2557_GPI_PIN_REG,              0x15,	/* enable DIN, MCLK, CCI */
 	TAS2557_GPIO1_PIN_REG,            0x01,	/* enable BCLK (ASI1) */
 	TAS2557_GPIO2_PIN_REG,            0x01,	/* enable WCLK (ASI1) */
-	/* ASI2 GPIO wiring; arm the BCLK source (GPIO5) before its dividers */
-	TAS2557_GPIO6_PIN_REG,            0x01,	/* GPIO6 = ASI2 WCLK input */
-	TAS2557_GPIO8_PIN_REG,            0x02,	/* GPIO8 = ASI2 DIN */
-	TAS2557_GPIO5_PIN_REG,            0x01,	/* GPIO5 = ASI2 BCLK input */
-	TAS2557_ASI2_DAC_FORMAT_REG,      0x18,	/* ASI2: 32-bit I2S */
-	TAS2557_ASI2_BDIV_CLK_SEL_REG,   0x01,
-	TAS2557_ASI2_BDIV_CLK_RATIO_REG, 0x01,
-	TAS2557_ASI2_BDIV_CLK_RATIO_REG, 0x81,	/* power up BDIV */
-	TAS2557_ASI2_WDIV_CLK_RATIO_REG, 0x40,
-	TAS2557_ASI2_WDIV_CLK_RATIO_REG, 0xc0,	/* power up WDIV */
-	TAS2557_GPIO7_PIN_REG,            0x15,	/* GPIO7 = ASI2 DOUT */
 	/* Power sequencing: Class-D + Boost first, then DSP/PLL */
 	TAS2557_POWER_CTRL2_REG, 0xA0,		/* Class-D, Boost power up */
 	TAS2557_POWER_CTRL2_REG, 0xA3,		/* Class-D, Boost, IV-sense power up */
@@ -230,13 +227,8 @@ static const unsigned int tas2557_shutdown_data[] = {
 	TAS2557_UDELAY, 2000,		/* 2 ms */
 	TAS2557_POWER_CTRL2_REG, 0x00,	/* Class-D, Boost power down */
 	TAS2557_POWER_CTRL1_REG, 0x00,	/* all power down */
-	/* Disable ASI2 GPIOs */
-	TAS2557_GPIO5_PIN_REG, 0x00,
-	TAS2557_GPIO6_PIN_REG, 0x00,
-	TAS2557_GPIO7_PIN_REG, 0x00,
-	TAS2557_GPIO8_PIN_REG, 0x00,
-	TAS2557_GPIO1_PIN_REG, 0x00,
-	TAS2557_GPIO2_PIN_REG, 0x00,
+	TAS2557_GPIO1_PIN_REG, 0x00,	/* disable BCLK (ASI1) */
+	TAS2557_GPIO2_PIN_REG, 0x00,	/* disable WCLK (ASI1) */
 	TAS2557_GPI_PIN_REG,   0x00,
 	0xFFFFFFFF, 0xFFFFFFFF
 };
@@ -1130,6 +1122,37 @@ static int tas2557_load_pll(struct tas2557_priv *tas2557, unsigned int pll_idx)
  *
  * @config_idx: -1 to auto-select based on current sample_rate (0 = any)
  */
+/*
+ * tas2557_config_asi1 - program the ASI1 format, word length and DOUT
+ * tri-state, as the TI driver does after each reset (tas2557_load_default).
+ */
+static int tas2557_config_asi1(struct tas2557_priv *tas2557)
+{
+	unsigned int wl;
+
+	switch (tas2557->asi_width) {
+	case 20:
+		wl = TAS2557_WORDLENGTH_20BIT;
+		break;
+	case 24:
+		wl = TAS2557_WORDLENGTH_24BIT;
+		break;
+	case 32:
+		wl = TAS2557_WORDLENGTH_32BIT;
+		break;
+	default:
+		wl = TAS2557_WORDLENGTH_16BIT;
+		break;
+	}
+
+	return tas2557_dev_update_bits(tas2557, TAS2557_ASI1_DAC_FORMAT_REG,
+				       TAS2557_FORMAT_MASK |
+				       TAS2557_WORDLENGTH_MASK |
+				       TAS2557_ASI_DOUT_TRISTATE,
+				       tas2557->asi_fmt | wl |
+				       TAS2557_ASI_DOUT_TRISTATE);
+}
+
 static int tas2557_set_program(struct tas2557_priv *tas2557,
 			       unsigned int prog_idx, int config_idx)
 {
@@ -1213,6 +1236,10 @@ static int tas2557_set_program(struct tas2557_priv *tas2557,
 	ret = tas2557_load_data(tas2557, tas2557_irq_config);
 	if (ret < 0)
 		dev_warn(tas2557->dev, "IRQ config reload failed: %d\n", ret);
+
+	ret = tas2557_config_asi1(tas2557);
+	if (ret < 0)
+		return ret;
 
 	/*
 	 * Stereo firmware (device == 3) carries DEV_A (left) and DEV_B (right)
@@ -1642,7 +1669,7 @@ static int tas2557_enable(struct tas2557_priv *tas2557, bool enable)
 			return ret;
 		}
 
-		/* Power up Class-D + Boost + ASI2 clocks */
+		/* Power up Class-D + Boost + DSP clocks */
 		ret = tas2557_load_data(tas2557, tas2557_startup_data);
 		if (ret < 0) {
 			dev_err(tas2557->dev, "startup sequence failed: %d\n",
@@ -1669,16 +1696,12 @@ static int tas2557_enable(struct tas2557_priv *tas2557, bool enable)
 					tas2557->dac_gain << TAS2557_DAC_GAIN_SHIFT);
 
 		/*
-		 * Re-apply the cached ASI data-slot offset (BCLK cycles).
-		 * The SW reset in tas2557_set_program() cleared the ASI
-		 * offset registers, so program them now the clocks are up.
-		 * Both ASIs are written; the board wiring selects which one
-		 * actually carries audio.
+		 * Re-apply a cached ASI1 data-slot offset (BCLK cycles),
+		 * which the SW reset in tas2557_set_program() cleared.
 		 */
-		tas2557_dev_write(tas2557, TAS2557_ASI2_OFFSET1_REG,
-				  tas2557->asi_offset);
-		tas2557_dev_write(tas2557, TAS2557_ASI1_OFFSET1_REG,
-				  tas2557->asi_offset);
+		if (tas2557->asi_offset_set)
+			tas2557_dev_write(tas2557, TAS2557_ASI1_OFFSET1_REG,
+					  tas2557->asi_offset);
 
 		/* DSP post-power coefficients need active clocks to latch */
 		ret = tas2557_load_config_post_power(tas2557);
@@ -1741,42 +1764,39 @@ static int tas2557_hw_params(struct snd_pcm_substream *substream,
 {
 	struct snd_soc_component *component = dai->component;
 	struct tas2557_priv *tas2557 = snd_soc_component_get_drvdata(component);
-	unsigned int rate = params_rate(params);
-	unsigned int width, offset;
-	int ret;
+	unsigned int width;
+	int ret = 0;
 
 	mutex_lock(&tas2557->lock);
 
-	dev_dbg(tas2557->dev, "hw_params: rate=%u width=%d\n",
-		rate, params_physical_width(params));
-
 	/* Store the rate; tas2557_enable() uses it to pick the config */
-	tas2557->sample_rate = rate;
+	tas2557->sample_rate = params_rate(params);
 
 	/*
-	 * The ASI word length is fixed by tas2557_startup_data to match
-	 * what the DSP firmware expects; it does not depend on the stream
-	 * format, so no WORDLENGTH bits are written here.  Only the
-	 * channel data-slot offset (in BCLK cycles) depends on the
-	 * stream: channel 0 sits at offset 1 (the validated hardware
-	 * configuration); later channels follow, width*2 apart.
+	 * The ASI1 word length follows the stream, as in the TI driver
+	 * (ti,i2s-bits there).  The device is normally still off here and
+	 * tas2557_set_program() applies it after its reset.
 	 */
-	width = tas2557->tdm_slot_width > 0 ? tas2557->tdm_slot_width :
-					      params_physical_width(params);
-	offset = (tas2557->channel == 0) ? 1 : 1 + width * 2;
-	tas2557->asi_offset = offset;
+	tas2557->asi_width = params_width(params);
+	if (tas2557->powered)
+		ret = tas2557_config_asi1(tas2557);
 
-	/* Playback runs over ASI2; ASI1 is programmed too (per TI driver) */
-	ret = tas2557_dev_write(tas2557, TAS2557_ASI2_OFFSET1_REG, offset);
-	if (ret < 0)
-		dev_warn(tas2557->dev, "ASI2 offset write failed: %d\n", ret);
+	/*
+	 * A right channel device on plain I2S takes the second word of the
+	 * frame.  A left channel one stays at the reset offset.
+	 */
+	if (tas2557->channel == 1 && tas2557->tdm_slot_width <= 0) {
+		width = params_physical_width(params);
+		tas2557->asi_offset = 1 + width * 2;
+		tas2557->asi_offset_set = true;
+		if (ret >= 0)
+			ret = tas2557_dev_write(tas2557,
+						TAS2557_ASI1_OFFSET1_REG,
+						tas2557->asi_offset);
+	}
 
-	ret = tas2557_dev_write(tas2557, TAS2557_ASI1_OFFSET1_REG, offset);
-	if (ret < 0)
-		dev_warn(tas2557->dev, "ASI1 offset write failed: %d\n", ret);
-
-	dev_dbg(tas2557->dev, "ASI: %s channel, offset=%u BCLK cycles\n",
-		tas2557->channel ? "right" : "left", offset);
+	dev_dbg(tas2557->dev, "hw_params: rate=%u width=%u\n",
+		tas2557->sample_rate, tas2557->asi_width);
 
 	/*
 	 * PLL (MAIN_CLKIN, PLL_CLKIN, PLL J/P/D/N) is not configured here.
@@ -1786,7 +1806,7 @@ static int tas2557_hw_params(struct snd_pcm_substream *substream,
 
 	mutex_unlock(&tas2557->lock);
 
-	return 0;
+	return ret < 0 ? ret : 0;
 }
 
 static int tas2557_set_dai_fmt(struct snd_soc_dai *dai, unsigned int fmt)
@@ -1816,12 +1836,10 @@ static int tas2557_set_dai_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 	}
 
 	mutex_lock(&tas2557->lock);
+	/* Applied after each reset by tas2557_set_program() */
+	tas2557->asi_fmt = asi_fmt;
 	ret = tas2557_dev_update_bits(tas2557, TAS2557_ASI1_DAC_FORMAT_REG,
 				      TAS2557_FORMAT_MASK, asi_fmt);
-	if (ret >= 0)
-		ret = tas2557_dev_update_bits(tas2557,
-					      TAS2557_ASI2_DAC_FORMAT_REG,
-					      TAS2557_FORMAT_MASK, asi_fmt);
 	mutex_unlock(&tas2557->lock);
 
 	return ret;
@@ -1866,12 +1884,9 @@ static int tas2557_set_tdm_slot(struct snd_soc_dai *dai,
 	if (rx_slot >= 0) {
 		/* RX (playback) data-slot offset in BCLK cycles */
 		tas2557->asi_offset = rx_slot * slot_width;
+		tas2557->asi_offset_set = true;
 		ret = tas2557_dev_write(tas2557, TAS2557_ASI1_OFFSET1_REG,
 					tas2557->asi_offset);
-		if (ret >= 0)
-			ret = tas2557_dev_write(tas2557,
-						TAS2557_ASI2_OFFSET1_REG,
-						tas2557->asi_offset);
 	}
 
 	if (ret >= 0 && tx_slot >= 0) {
@@ -1879,10 +1894,6 @@ static int tas2557_set_tdm_slot(struct snd_soc_dai *dai,
 
 		ret = tas2557_dev_write(tas2557, TAS2557_ASI1_OFFSET2_REG,
 					tx_offset);
-		if (ret >= 0)
-			ret = tas2557_dev_write(tas2557,
-						TAS2557_ASI2_OFFSET2_REG,
-						tx_offset);
 	}
 
 	if (ret >= 0)
@@ -2102,11 +2113,8 @@ static const struct snd_kcontrol_new tas2557_controls[] = {
 /* =========================================================================
  * DAPM topology
  *
- * Playback path: ASI1/ASI2 (AIF_IN, stream "Playback") -> DAC -> ClassD -> OUT
+ * Playback path: ASI1 (AIF_IN, stream "Playback") -> DAC -> ClassD -> OUT
  * Capture path:  ClassD -> ISENSE/VSENSE -> SENSE (AIF_OUT, "Capture")
- *
- * Both ASI1 and ASI2 are configured identically (see tas2557_startup_data);
- * the board wiring determines which one actually carries audio.
  * =========================================================================
  */
 static int tas2557_classd_event(struct snd_soc_dapm_widget *w,
@@ -2139,7 +2147,6 @@ static int tas2557_classd_event(struct snd_soc_dapm_widget *w,
 
 static const struct snd_soc_dapm_widget tas2557_dapm_widgets[] = {
 	SND_SOC_DAPM_AIF_IN("ASI1", "Playback", 0, SND_SOC_NOPM, 0, 0),
-	SND_SOC_DAPM_AIF_IN("ASI2", "Playback", 0, SND_SOC_NOPM, 0, 0),
 
 	SND_SOC_DAPM_DAC("DAC", NULL, SND_SOC_NOPM, 0, 0),
 
@@ -2161,9 +2168,7 @@ static const struct snd_soc_dapm_widget tas2557_dapm_widgets[] = {
 
 static const struct snd_soc_dapm_route tas2557_dapm_routes[] = {
 	{ "ASI1",   NULL, "Playback" },
-	{ "ASI2",   NULL, "Playback" },
 	{ "DAC",    NULL, "ASI1" },
-	{ "DAC",    NULL, "ASI2" },
 	{ "ClassD", NULL, "DAC" },
 	{ "OUT",    NULL, "ClassD" },
 
@@ -2375,12 +2380,9 @@ static int tas2557_i2c_probe(struct i2c_client *client)
 	if (!of_property_read_string(dev->of_node, "firmware-name", &fw_name))
 		strscpy(tas2557->fw_name, fw_name, sizeof(tas2557->fw_name));
 
-	/*
-	 * Seed the cached ASI data-slot offset before any hw_params() or
-	 * set_tdm_slot() call arrives; 32 is the fixed ASI word length
-	 * used by tas2557_startup_data.
-	 */
-	tas2557->asi_offset = (tas2557->channel == 0) ? 1 : 1 + 32 * 2;
+	/* I2S, 16 bit until set_fmt() and hw_params() say otherwise */
+	tas2557->asi_fmt = TAS2557_FORMAT_I2S;
+	tas2557->asi_width = 16;
 
 	ret = devm_regulator_bulk_get_enable(dev, ARRAY_SIZE(tas2557_supplies),
 					     tas2557_supplies);

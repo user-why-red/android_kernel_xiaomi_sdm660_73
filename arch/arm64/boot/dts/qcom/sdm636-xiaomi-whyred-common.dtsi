@@ -843,7 +843,7 @@
 			"AMIC1", "MIC BIAS External1",
 			"AMIC2", "MIC BIAS External2",
 			"AMIC3", "MIC BIAS External1",
-			"ASI2", "Primary MI2S Playback";
+			"ASI1", "Primary MI2S Playback";
 
 	mm1-dai-link {
 		link-name = "MultiMedia1";

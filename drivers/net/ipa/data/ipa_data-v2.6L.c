@@ -67,7 +67,7 @@ static const struct ipa_gsi_endpoint_data ipa_gsi_endpoint_data[] = {
 		},
 		.endpoint	= {
 			.config	= {
-				.checksum	= false,
+				.checksum	= true,
 				.qmap		= true,
 				.status_enable	= true,
 				.tx = {
@@ -99,7 +99,7 @@ static const struct ipa_gsi_endpoint_data ipa_gsi_endpoint_data[] = {
 		},
 		.endpoint	= {
 			.config = {
-				.checksum	= false,
+				.checksum	= true,
 				.qmap		= true,
 				.aggregation	= false,
 				/* Parse the prepended statuses; this also

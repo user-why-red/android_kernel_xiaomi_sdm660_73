@@ -180,7 +180,7 @@ static void rmnet_map_complement_ipv4_txporthdr_csum_field(struct iphdr *ip4h)
 static void
 rmnet_map_ipv4_ul_csum_header(struct iphdr *iphdr,
 			      struct rmnet_map_ul_csum_header *ul_header,
-			      struct sk_buff *skb)
+			      struct sk_buff *skb, bool complement)
 {
 	u16 val;
 
@@ -194,7 +194,8 @@ rmnet_map_ipv4_ul_csum_header(struct iphdr *iphdr,
 
 	skb->ip_summed = CHECKSUM_NONE;
 
-	rmnet_map_complement_ipv4_txporthdr_csum_field(iphdr);
+	if (complement)
+		rmnet_map_complement_ipv4_txporthdr_csum_field(iphdr);
 }
 
 #if IS_ENABLED(CONFIG_IPV6)
@@ -215,7 +216,7 @@ rmnet_map_complement_ipv6_txporthdr_csum_field(struct ipv6hdr *ip6h)
 static void
 rmnet_map_ipv6_ul_csum_header(struct ipv6hdr *ipv6hdr,
 			      struct rmnet_map_ul_csum_header *ul_header,
-			      struct sk_buff *skb)
+			      struct sk_buff *skb, bool complement)
 {
 	u16 val;
 
@@ -229,13 +230,14 @@ rmnet_map_ipv6_ul_csum_header(struct ipv6hdr *ipv6hdr,
 
 	skb->ip_summed = CHECKSUM_NONE;
 
-	rmnet_map_complement_ipv6_txporthdr_csum_field(ipv6hdr);
+	if (complement)
+		rmnet_map_complement_ipv6_txporthdr_csum_field(ipv6hdr);
 }
 #else
 static void
 rmnet_map_ipv6_ul_csum_header(void *ip6hdr,
 			      struct rmnet_map_ul_csum_header *ul_header,
-			      struct sk_buff *skb)
+			      struct sk_buff *skb, bool complement)
 {
 }
 #endif
@@ -437,8 +439,13 @@ int rmnet_map_checksum_downlink_packet(struct sk_buff *skb, u16 len)
 	return -EPROTONOSUPPORT;
 }
 
+/* MAPv3 and MAPv4 share the uplink checksum header.  With MAPv4 the
+ * transport checksum field is complemented before the packet goes to the
+ * hardware.  MAPv3 hardware (IPA v2.x) takes it as the stack left it.
+ */
 static void rmnet_map_v4_checksum_uplink_packet(struct sk_buff *skb,
-						struct net_device *orig_dev)
+						struct net_device *orig_dev,
+						bool complement)
 {
 	struct rmnet_priv *priv = netdev_priv(orig_dev);
 	struct rmnet_map_ul_csum_header *ul_header;
@@ -458,13 +465,15 @@ static void rmnet_map_v4_checksum_uplink_packet(struct sk_buff *skb,
 		sizeof(struct rmnet_map_ul_csum_header);
 
 	if (skb->protocol == htons(ETH_P_IP)) {
-		rmnet_map_ipv4_ul_csum_header(iphdr, ul_header, skb);
+		rmnet_map_ipv4_ul_csum_header(iphdr, ul_header, skb,
+					      complement);
 		priv->stats.csum_hw++;
 		return;
 	}
 
 	if (IS_ENABLED(CONFIG_IPV6) && skb->protocol == htons(ETH_P_IPV6)) {
-		rmnet_map_ipv6_ul_csum_header(iphdr, ul_header, skb);
+		rmnet_map_ipv6_ul_csum_header(iphdr, ul_header, skb,
+					      complement);
 		priv->stats.csum_hw++;
 		return;
 	}
@@ -486,8 +495,11 @@ void rmnet_map_checksum_uplink_packet(struct sk_buff *skb,
 				      int csum_type)
 {
 	switch (csum_type) {
+	case RMNET_FLAGS_EGRESS_MAP_CKSUMV3:
+		rmnet_map_v4_checksum_uplink_packet(skb, orig_dev, false);
+		break;
 	case RMNET_FLAGS_EGRESS_MAP_CKSUMV4:
-		rmnet_map_v4_checksum_uplink_packet(skb, orig_dev);
+		rmnet_map_v4_checksum_uplink_packet(skb, orig_dev, true);
 		break;
 	case RMNET_FLAGS_EGRESS_MAP_CKSUMV5:
 		rmnet_map_v5_checksum_uplink_packet(skb, port, orig_dev);

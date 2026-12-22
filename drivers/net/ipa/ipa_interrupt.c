@@ -37,14 +37,43 @@
  * @ipa:		IPA pointer
  * @irq:		Linux IRQ number used for IPA interrupts
  * @enabled:		Mask indicating which interrupts are enabled
+ * @hw_enabled:		The same mask in IRQ register bit positions
  * @suspend_enabled:	Bitmap of endpoints with the SUSPEND interrupt enabled
  */
 struct ipa_interrupt {
 	struct ipa *ipa;
 	u32 irq;
 	u32 enabled;
+	u32 hw_enabled;
 	unsigned long *suspend_enabled;
 };
+
+/* IPA v2.x has two more microcontroller queue interrupts (bits 8 and 9)
+ * than later versions, so every condition from PROC_UC_ACK_Q_NOT_EMPTY
+ * up sits two bits higher in its IRQ registers.  The enum ipa_irq_id
+ * values follow the later layout.
+ */
+static u32 ipa_interrupt_bit(struct ipa *ipa, enum ipa_irq_id irq_id)
+{
+	if (ipa->version <= IPA_VERSION_2_6L &&
+	    irq_id >= IPA_IRQ_PROC_UC_ACK_Q_NOT_EMPTY)
+		return irq_id + 2;
+
+	return irq_id;
+}
+
+/* Convert an IRQ register bit back to an IRQ id; false if it has none */
+static bool ipa_interrupt_id(struct ipa *ipa, u32 bit, u32 *irq_id)
+{
+	if (ipa->version <= IPA_VERSION_2_6L && bit >= 8) {
+		if (bit < 10)
+			return false;
+		bit -= 2;
+	}
+	*irq_id = bit;
+
+	return true;
+}
 
 /* Clear the suspend interrupt for all endpoints that signaled it */
 static void ipa_interrupt_suspend_clear_all(struct ipa_interrupt *interrupt)
@@ -74,8 +103,8 @@ static void ipa_interrupt_suspend_clear_all(struct ipa_interrupt *interrupt)
 static void ipa_interrupt_process(struct ipa_interrupt *interrupt, u32 irq_id)
 {
 	struct ipa *ipa = interrupt->ipa;
+	u32 mask = BIT(ipa_interrupt_bit(ipa, irq_id));
 	const struct reg *reg;
-	u32 mask = BIT(irq_id);
 	u32 offset;
 
 	reg = ipa_reg(ipa, IPA_IRQ_CLR);
@@ -111,7 +140,7 @@ static irqreturn_t ipa_isr_thread(int irq, void *dev_id)
 {
 	struct ipa_interrupt *interrupt = dev_id;
 	struct ipa *ipa = interrupt->ipa;
-	u32 enabled = interrupt->enabled;
+	u32 enabled = interrupt->hw_enabled;
 	struct device *dev = ipa->dev;
 	const struct reg *reg;
 	u32 pending;
@@ -132,11 +161,13 @@ static irqreturn_t ipa_isr_thread(int irq, void *dev_id)
 	pending = ioread32(ipa->reg_virt + offset);
 	while ((mask = pending & enabled)) {
 		do {
-			u32 irq_id = __ffs(mask);
+			u32 bit = __ffs(mask);
+			u32 irq_id;
 
-			mask ^= BIT(irq_id);
+			mask ^= BIT(bit);
 
-			ipa_interrupt_process(interrupt, irq_id);
+			if (ipa_interrupt_id(ipa, bit, &irq_id))
+				ipa_interrupt_process(interrupt, irq_id);
 		} while (mask);
 		pending = ioread32(ipa->reg_virt + offset);
 	}
@@ -157,8 +188,16 @@ out_power_put:
 static void ipa_interrupt_enabled_update(struct ipa *ipa)
 {
 	const struct reg *reg = ipa_reg(ipa, IPA_IRQ_EN);
+	struct ipa_interrupt *interrupt = ipa->interrupt;
+	unsigned long enabled = interrupt->enabled;
+	u32 hw_enabled = 0;
+	u32 irq_id;
 
-	iowrite32(ipa->interrupt->enabled, ipa->reg_virt + reg_offset(reg));
+	for_each_set_bit(irq_id, &enabled, 32)
+		hw_enabled |= BIT(ipa_interrupt_bit(ipa, irq_id));
+	interrupt->hw_enabled = hw_enabled;
+
+	iowrite32(hw_enabled, ipa->reg_virt + reg_offset(reg));
 }
 
 /* Enable an IPA interrupt type */
@@ -275,6 +314,7 @@ int ipa_interrupt_config(struct ipa *ipa)
 
 	/* Initially all IPA interrupt types are disabled */
 	interrupt->enabled = 0;
+	interrupt->hw_enabled = 0;
 	interrupt->suspend_enabled = bitmap_zalloc(ipa->endpoint_count,
 						   GFP_KERNEL);
 	if (!interrupt->suspend_enabled)

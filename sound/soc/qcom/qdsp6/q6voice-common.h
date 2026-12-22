@@ -14,6 +14,22 @@ enum q6voice_service_type {
 
 struct q6voice_service;
 
+/* Name of the passive control sessions the modem shares with us */
+static inline const char *q6voice_session_name(enum q6voice_path_type path)
+{
+	switch (path) {
+	case Q6VOICE_PATH_VOICE:
+		/*
+		 * Name the session by the voice system ID of the modem's
+		 * first voice subscription, VoiceMMode1, as the downstream
+		 * driver for these SoCs does.
+		 */
+		return "11C05000";
+	default:
+		return NULL;
+	}
+}
+
 struct q6voice_session {
 	struct device *dev;
 	struct q6voice_service *svc;

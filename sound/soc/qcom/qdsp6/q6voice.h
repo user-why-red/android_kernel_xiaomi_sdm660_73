@@ -2,6 +2,13 @@
 #ifndef _Q6_VOICE_H
 #define _Q6_VOICE_H
 
+enum q6cvs_record_mode {
+	Q6CVS_RECORD_OFF,
+	Q6CVS_RECORD_UPLINK,
+	Q6CVS_RECORD_DOWNLINK,
+	Q6CVS_RECORD_BOTH,
+};
+
 enum q6voice_path_type {
 	Q6VOICE_PATH_VOICE	= 0,
 	/* TODO: Q6VOICE_PATH_VOIP	= 1, */
@@ -23,6 +30,11 @@ int q6voice_stop(struct q6voice *v, enum q6voice_path_type path, bool capture);
 bool q6voice_get_tx_mute(struct q6voice *v, enum q6voice_path_type path);
 void q6voice_set_tx_mute(struct q6voice *v, enum q6voice_path_type path,
 			 bool mute);
+
+enum q6cvs_record_mode q6voice_get_record_mode(struct q6voice *v,
+					       enum q6voice_path_type path);
+void q6voice_set_record_mode(struct q6voice *v, enum q6voice_path_type path,
+			     enum q6cvs_record_mode mode);
 
 int q6voice_get_port(struct q6voice *v, enum q6voice_path_type path,
 		     bool capture);

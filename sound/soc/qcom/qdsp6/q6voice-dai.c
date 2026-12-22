@@ -135,9 +135,44 @@ static int q6voice_tx_mute_put(struct snd_kcontrol *kcontrol,
 	return 1;
 }
 
+static const char * const q6voice_record_modes[] = {
+	"Off", "Uplink", "Downlink", "Both",
+};
+
+static SOC_ENUM_SINGLE_EXT_DECL(q6voice_record_enum, q6voice_record_modes);
+
+static int q6voice_record_mode_get(struct snd_kcontrol *kcontrol,
+				   struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
+	struct q6voice *v = snd_soc_component_get_drvdata(c);
+
+	ucontrol->value.enumerated.item[0] =
+		q6voice_get_record_mode(v, Q6VOICE_PATH_VOICE);
+	return 0;
+}
+
+static int q6voice_record_mode_put(struct snd_kcontrol *kcontrol,
+				   struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
+	struct q6voice *v = snd_soc_component_get_drvdata(c);
+	unsigned int mode = ucontrol->value.enumerated.item[0];
+
+	if (mode >= ARRAY_SIZE(q6voice_record_modes))
+		return -EINVAL;
+	if (mode == q6voice_get_record_mode(v, Q6VOICE_PATH_VOICE))
+		return 0;
+
+	q6voice_set_record_mode(v, Q6VOICE_PATH_VOICE, mode);
+	return 1;
+}
+
 static const struct snd_kcontrol_new q6voice_controls[] = {
 	SOC_SINGLE_BOOL_EXT("Voice Tx Mute", 0,
 			    q6voice_tx_mute_get, q6voice_tx_mute_put),
+	SOC_ENUM_EXT("Voice Record Mode", q6voice_record_enum,
+		     q6voice_record_mode_get, q6voice_record_mode_put),
 };
 
 static const struct snd_kcontrol_new voice_tx_mixer_controls[] = {

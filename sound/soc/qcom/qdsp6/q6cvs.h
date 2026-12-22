@@ -6,4 +6,9 @@
 
 struct q6voice_session;
 
+struct q6voice_session *q6cvs_session_create(enum q6voice_path_type path);
+int q6cvs_start_record(struct q6voice_session *cvs,
+		       enum q6cvs_record_mode mode);
+int q6cvs_stop_record(struct q6voice_session *cvs);
+
 #endif /*_Q6_CVS_H */

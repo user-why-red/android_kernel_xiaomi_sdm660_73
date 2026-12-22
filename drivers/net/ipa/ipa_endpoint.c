@@ -1685,6 +1685,7 @@ static void ipa_endpoint_status_parse(struct ipa_endpoint *endpoint,
 	u32 resid = total_len;
 
 	while (resid) {
+		u32 trailer;
 		u32 length;
 		u32 align;
 		u32 len;
@@ -1716,8 +1717,18 @@ static void ipa_endpoint_status_parse(struct ipa_endpoint *endpoint,
 		 */
 		align = endpoint->config.rx.pad_align ? : 1;
 		len = IPA_STATUS_SIZE + ALIGN(length, align);
-		if (endpoint->config.checksum)
-			len += sizeof(struct rmnet_map_dl_csum_trailer);
+		trailer = 0;
+		if (endpoint->config.checksum) {
+			/* IPA v2.x appends the trailer only to packets it
+			 * ran the checksum engine on, and says so in the
+			 * status mask.
+			 */
+			if (ipa->version > IPA_VERSION_2_6L ||
+			    (ipa_status_extract(ipa, data, STATUS_MASK) &
+			     IPA_STATUS_MASK_CKSUM_PROCESS))
+				trailer = sizeof(struct rmnet_map_dl_csum_trailer);
+			len += trailer;
+		}
 
 		if (ipa->version <= IPA_VERSION_2_6L &&
 		    (len > resid || length > buffer_size)) {
@@ -1742,7 +1753,13 @@ static void ipa_endpoint_status_parse(struct ipa_endpoint *endpoint,
 			 * buffer.
 			 */
 			extra = DIV_ROUND_CLOSEST(unused * len, total_len);
-			ipa_endpoint_skb_copy(endpoint, data2, length, extra);
+
+			/* The checksum trailer belongs to the packet: rmnet
+			 * reads it after the data the MAP header covers.
+			 * Status length does not include it.
+			 */
+			ipa_endpoint_skb_copy(endpoint, data2, length + trailer,
+					      extra);
 		}
 
 		/* Consume status and the full packet it describes */

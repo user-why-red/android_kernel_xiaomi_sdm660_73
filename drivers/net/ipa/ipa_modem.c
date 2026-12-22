@@ -210,10 +210,23 @@ void ipa_modem_skb_rx(struct net_device *netdev, struct sk_buff *skb)
 	}
 }
 
+#if IS_ENABLED(CONFIG_QCOM_IPA_RMNET_IOCTL)
+static int ipa_siocdevprivate(struct net_device *netdev, struct ifreq *ifr,
+			      void __user *data, int cmd)
+{
+	struct ipa_priv *priv = netdev_priv(netdev);
+
+	return ipa_modem_rmnet_ioctl(netdev, priv->tx, priv->rx, data, cmd);
+}
+#endif
+
 static const struct net_device_ops ipa_modem_ops = {
 	.ndo_open	= ipa_open,
 	.ndo_stop	= ipa_stop,
 	.ndo_start_xmit	= ipa_start_xmit,
+#if IS_ENABLED(CONFIG_QCOM_IPA_RMNET_IOCTL)
+	.ndo_siocdevprivate = ipa_siocdevprivate,
+#endif
 };
 
 /** ipa_modem_netdev_setup() - netdev setup function for the modem */

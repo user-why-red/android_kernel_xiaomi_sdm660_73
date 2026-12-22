@@ -21,3 +21,15 @@ config QCOM_IPA
 	  of QCOM_Q6V5_COMMON (Y or M).
 
 	  If unsure, say N.
+
+config QCOM_IPA_RMNET_IOCTL
+	bool "Downstream rmnet_ipa ioctl interface"
+	depends on QCOM_IPA
+	help
+	  Answer the private RMNET_IOCTL_* calls of Qualcomm's downstream
+	  rmnet_ipa driver on the modem network device. Qualcomm's vendor
+	  data daemon (netmgrd) needs them before it brings up any data
+	  call. They report this driver's existing endpoint configuration
+	  and change nothing in the hardware.
+
+	  Say N unless the system runs Qualcomm's vendor data stack.

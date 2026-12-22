@@ -23,3 +23,5 @@ ipa-y			+=	$(IPA_REG_VERSIONS:%=reg/ipa_reg-v%.o)
 ipa-y			+=	$(GSI_REG_VERSIONS:%=reg/gsi_reg-v%.o)
 
 ipa-y			+=	$(IPA_DATA_VERSIONS:%=data/ipa_data-v%.o)
+
+ipa-$(CONFIG_QCOM_IPA_RMNET_IOCTL) +=	ipa_rmnet_ioctl.o

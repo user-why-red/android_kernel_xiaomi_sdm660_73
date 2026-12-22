@@ -132,7 +132,7 @@ static int q6voice_path_start(struct q6voice_path *p)
 
 	q6voice_record_update(p);
 
-	return ret;
+	return 0;
 
 start_err:
 	q6mvm_start(mvm, false);

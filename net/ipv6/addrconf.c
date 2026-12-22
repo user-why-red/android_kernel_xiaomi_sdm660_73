@@ -2484,6 +2484,29 @@ regen:
 		goto regen;
 }
 
+/* Table for routes learned from router advertisements on @dev.
+ * accept_ra_rt_table: 0 uses @default_table, a positive value names the
+ * table, a negative value -N selects table ifindex + N, so each interface
+ * gets its own table (Android's netd uses -1000).
+ */
+u32 addrconf_rt_table(const struct net_device *dev, u32 default_table)
+{
+	struct inet6_dev *idev;
+	int sysctl = 0;
+
+	rcu_read_lock();
+	idev = __in6_dev_get(dev);
+	if (idev)
+		sysctl = READ_ONCE(idev->cnf.accept_ra_rt_table);
+	rcu_read_unlock();
+
+	if (sysctl == 0)
+		return default_table;
+	if (sysctl > 0)
+		return sysctl;
+	return dev->ifindex - sysctl;
+}
+
 /*
  *	Add prefix route.
  */
@@ -2494,7 +2517,8 @@ addrconf_prefix_route(struct in6_addr *pfx, int plen, u32 metric,
 		      u32 flags, gfp_t gfp_flags)
 {
 	struct fib6_config cfg = {
-		.fc_table = l3mdev_fib_table(dev) ? : RT6_TABLE_PREFIX,
+		.fc_table = l3mdev_fib_table(dev) ? :
+			    addrconf_rt_table(dev, RT6_TABLE_PREFIX),
 		.fc_metric = metric ? : IP6_RT_PRIO_ADDRCONF,
 		.fc_ifindex = dev->ifindex,
 		.fc_expires = expires,
@@ -2529,7 +2553,8 @@ static struct fib6_info *addrconf_get_prefix_route(const struct in6_addr *pfx,
 	struct fib6_node *fn;
 	struct fib6_info *rt = NULL;
 	struct fib6_table *table;
-	u32 tb_id = l3mdev_fib_table(dev) ? : RT6_TABLE_PREFIX;
+	u32 tb_id = l3mdev_fib_table(dev) ? :
+		    addrconf_rt_table(dev, RT6_TABLE_PREFIX);
 
 	table = fib6_get_table(dev_net(dev), tb_id);
 	if (!table)
@@ -5774,6 +5799,7 @@ static void ipv6_store_devconf(const struct ipv6_devconf *cnf,
 		READ_ONCE(cnf->accept_untracked_na);
 	array[DEVCONF_ACCEPT_RA_MIN_LFT] = READ_ONCE(cnf->accept_ra_min_lft);
 	array[DEVCONF_FORCE_FORWARDING] = READ_ONCE(cnf->force_forwarding);
+	array[DEVCONF_ACCEPT_RA_RT_TABLE] = READ_ONCE(cnf->accept_ra_rt_table);
 }
 
 static inline size_t inet6_ifla6_size(void)
@@ -7052,6 +7078,13 @@ static const struct ctl_table addrconf_sysctl[] = {
 	{
 		.procname	= "accept_ra_pinfo",
 		.data		= &ipv6_devconf.accept_ra_pinfo,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec,
+	},
+	{
+		.procname	= "accept_ra_rt_table",
+		.data		= &ipv6_devconf.accept_ra_rt_table,
 		.maxlen		= sizeof(int),
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec,

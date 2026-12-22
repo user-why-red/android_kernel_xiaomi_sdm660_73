@@ -50,7 +50,12 @@ static inline const char *q6mvm_session_name(enum q6voice_path_type path)
 {
 	switch (path) {
 	case Q6VOICE_PATH_VOICE:
-		return "default modem voice";
+		/*
+		 * Name the session by the voice system ID of the modem's
+		 * first voice subscription, VoiceMMode1, as the downstream
+		 * driver for these SoCs does.
+		 */
+		return "11C05000";
 	default:
 		return NULL;
 	}
@@ -70,7 +75,7 @@ static int q6mvm_set_dual_control(struct q6voice_session *mvm)
 
 struct q6voice_session *q6mvm_session_create(enum q6voice_path_type path)
 {
-	struct vss_imvm_cmd_create_control_session_cmd cmd;
+	struct vss_imvm_cmd_create_control_session_cmd cmd = {};
 	struct q6voice_session *mvm;
 	const char *session_name;
 	int ret;

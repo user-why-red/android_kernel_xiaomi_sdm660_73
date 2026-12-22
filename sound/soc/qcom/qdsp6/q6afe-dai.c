@@ -92,6 +92,20 @@ static int q6hdmi_hw_params(struct snd_pcm_substream *substream,
 	return 0;
 }
 
+static int q6afe_pseudo_hw_params(struct snd_pcm_substream *substream,
+				  struct snd_pcm_hw_params *params,
+				  struct snd_soc_dai *dai)
+{
+	struct q6afe_dai_data *dai_data = dev_get_drvdata(dai->dev);
+	struct q6afe_pseudo_cfg *pseudo = &dai_data->port_config[dai->id].pseudo;
+
+	pseudo->sample_rate = params_rate(params);
+	pseudo->num_channels = params_channels(params);
+	pseudo->bit_width = 16;
+
+	return 0;
+}
+
 static int q6afe_usb_hw_params(struct snd_pcm_substream *substream,
 			       struct snd_pcm_hw_params *params,
 			       struct snd_soc_dai *dai)
@@ -434,6 +448,11 @@ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
 		q6afe_usb_port_prepare(dai_data->port[dai->id],
 				       &dai_data->port_config[dai->id].usb_audio);
 		break;
+	case VOICE_RECORD_RX:
+	case VOICE_RECORD_TX:
+		q6afe_pseudo_port_prepare(dai_data->port[dai->id],
+					  &dai_data->port_config[dai->id].pseudo);
+		break;
 	default:
 		return -EINVAL;
 	}
@@ -682,6 +701,8 @@ static const struct snd_soc_dapm_route q6afe_dapm_routes[] = {
 	{"LPI_MI2S_TX_5", NULL, "LPI TX5 MI2S Capture"},
 	{"LPI RX6 MI2S Playback", NULL, "LPI_MI2S_RX_6"},
 	{"LPI_MI2S_TX_6", NULL, "LPI TX6 MI2S Capture"},
+	{"VOICE_RECORD_RX", NULL, "Voice Downlink Capture"},
+	{"VOICE_RECORD_TX", NULL, "Voice Uplink Capture"},
 };
 
 static int msm_dai_q6_dai_probe(struct snd_soc_dai *dai)
@@ -708,6 +729,14 @@ static int msm_dai_q6_dai_remove(struct snd_soc_dai *dai)
 
 	return 0;
 }
+
+static const struct snd_soc_dai_ops q6afe_pseudo_ops = {
+	.probe		= msm_dai_q6_dai_probe,
+	.remove		= msm_dai_q6_dai_remove,
+	.prepare	= q6afe_dai_prepare,
+	.hw_params	= q6afe_pseudo_hw_params,
+	.shutdown	= q6afe_dai_shutdown,
+};
 
 static const struct snd_soc_dai_ops q6afe_usb_ops = {
 	.probe		= msm_dai_q6_dai_probe,
@@ -1057,6 +1086,10 @@ static const struct snd_soc_dapm_widget q6afe_dai_widgets[] = {
 		0, SND_SOC_NOPM, 0, 0),
 	SND_SOC_DAPM_AIF_OUT("LPI_MI2S_TX_6", NULL,
 		0, SND_SOC_NOPM, 0, 0),
+	SND_SOC_DAPM_AIF_OUT("VOICE_RECORD_RX", NULL,
+		0, SND_SOC_NOPM, 0, 0),
+	SND_SOC_DAPM_AIF_OUT("VOICE_RECORD_TX", NULL,
+		0, SND_SOC_NOPM, 0, 0),
 };
 
 static const struct snd_soc_component_driver q6afe_dai_component = {
@@ -1175,6 +1208,7 @@ static int q6afe_dai_dev_probe(struct platform_device *pdev)
 	cfg.q6tdm_ops = &q6tdm_ops;
 	cfg.q6dma_ops = &q6dma_ops;
 	cfg.q6usb_ops = &q6afe_usb_ops;
+	cfg.q6pseudo_ops = &q6afe_pseudo_ops;
 	dais = q6dsp_audio_ports_set_config(dev, &cfg, &num_dais);
 
 	return devm_snd_soc_register_component(dev, &q6afe_dai_component, dais, num_dais);

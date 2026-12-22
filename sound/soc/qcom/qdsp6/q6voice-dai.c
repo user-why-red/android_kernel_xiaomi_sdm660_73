@@ -27,7 +27,7 @@ static void q6voice_dai_shutdown(struct snd_pcm_substream *substream,
 	q6voice_stop(v, Q6VOICE_PATH_VOICE, substream->stream);
 }
 
-static struct snd_soc_dai_ops q6voice_dai_ops = {
+static const struct snd_soc_dai_ops q6voice_dai_ops = {
 	.startup = q6voice_dai_startup,
 	.shutdown = q6voice_dai_shutdown,
 };

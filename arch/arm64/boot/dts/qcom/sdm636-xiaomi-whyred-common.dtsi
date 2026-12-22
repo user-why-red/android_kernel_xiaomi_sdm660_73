@@ -910,6 +910,30 @@
 		};
 	};
 
+	voice-record-rx-dai-link {
+		link-name = "Voice Downlink Capture";
+
+		cpu {
+			sound-dai = <&q6afedai VOICE_RECORD_RX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+
+	voice-record-tx-dai-link {
+		link-name = "Voice Uplink Capture";
+
+		cpu {
+			sound-dai = <&q6afedai VOICE_RECORD_TX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+
 	int3-mi2s-dai-link {
 		link-name = "Internal MI2S Capture";
 

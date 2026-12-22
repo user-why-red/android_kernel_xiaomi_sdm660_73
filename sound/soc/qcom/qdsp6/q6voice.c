@@ -16,6 +16,9 @@
 struct q6voice_path_runtime {
 	struct q6voice_session *sessions[Q6VOICE_SERVICE_COUNT];
 	unsigned int started;
+	bool running;
+	/* AFE ports the CVP session was created with */
+	int tx_port, rx_port;
 };
 
 struct q6voice_path {
@@ -57,6 +60,8 @@ static int q6voice_path_start(struct q6voice_path *p)
 		if (IS_ERR(cvp))
 			return PTR_ERR(cvp);
 		p->runtime->sessions[Q6VOICE_SERVICE_CVP] = cvp;
+		p->runtime->tx_port = p->tx_port;
+		p->runtime->rx_port = p->rx_port;
 	}
 
 	ret = q6cvp_enable(cvp, true);
@@ -119,6 +124,7 @@ int q6voice_start(struct q6voice *v, enum q6voice_path_type path, bool capture)
 		dev_err(v->dev, "failed to start path %d: %d\n", path, ret);
 		goto out;
 	}
+	p->runtime->running = true;
 
 out:
 	mutex_unlock(&p->lock);
@@ -171,8 +177,9 @@ int q6voice_stop(struct q6voice *v, enum q6voice_path_type path, bool capture)
 	if (!p->runtime || !(p->runtime->started & BIT(capture)))
 		goto out;
 
-	if (p->runtime->started == 3)
+	if (p->runtime->running)
 		q6voice_path_stop(p);
+	p->runtime->running = false;
 
 	p->runtime->started &= ~BIT(capture);
 
@@ -199,7 +206,7 @@ static void q6voice_free(void *data)
 				 "q6voice_remove() called while path %d is active\n",
 				 path);
 
-			if (p->runtime->started == 3)
+			if (p->runtime->running)
 				q6voice_path_stop(p);
 			q6voice_path_destroy(p);
 		}
@@ -252,11 +259,39 @@ void q6voice_set_port(struct q6voice *v, enum q6voice_path_type path,
 		      bool capture, int index)
 {
 	struct q6voice_path *p = &v->paths[path];
+	struct q6voice_path_runtime *rt;
+	int ret;
 
+	mutex_lock(&p->lock);
 	if (capture)
 		p->tx_port = index;
 	else
 		p->rx_port = index;
+
+	/*
+	 * The CVP session takes its ports when it is created, so a running
+	 * call moves to other ports through a new session.  A port cleared
+	 * on the way to another one is left alone until that one is set.
+	 */
+	rt = p->runtime;
+	if (!rt || !rt->running || !p->tx_port || !p->rx_port ||
+	    (p->tx_port == rt->tx_port && p->rx_port == rt->rx_port))
+		goto out;
+
+	q6voice_path_stop(p);
+	rt->running = false;
+	q6voice_session_release(rt->sessions[Q6VOICE_SERVICE_CVP]);
+	rt->sessions[Q6VOICE_SERVICE_CVP] = NULL;
+
+	ret = q6voice_path_start(p);
+	if (ret) {
+		dev_err(v->dev, "failed to move path %d to new ports: %d\n",
+			path, ret);
+		goto out;
+	}
+	rt->running = true;
+out:
+	mutex_unlock(&p->lock);
 }
 EXPORT_SYMBOL_GPL(q6voice_set_port);
 

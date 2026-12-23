@@ -92,6 +92,7 @@
 #define SEQ_MEM_ACC_CROSSOVER_VC	88
 #define SEQ_MEM_ACC_MAX_LEVELS		4
 #define SEQ_MEMACC_REG(base, n)		SEQUENCER_REG(base, SEQ_MEM_ACC_0 + n)
+#define SEQ_MINUS_ONE			0xff
 
 /* ACD */
 #define ACD_WRITE_CTL_UPDATE_EN		BIT(0)
@@ -1029,7 +1030,7 @@ static int qcom_cpufreq_hw_write_lut(struct device *cpu_dev,
 	 * Array Power Mux threshold level: the first virtual corner
 	 * that requires a switch sequence of the APM from MX to APC.
 	 */
-	if (apm_vc == INT_MAX)
+	if (apm_vc < 0 || apm_vc == INT_MAX)
 		apm_vc = LUT_MAX_ENTRIES - 1;
 
 	/*
@@ -1037,7 +1038,8 @@ static int qcom_cpufreq_hw_write_lut(struct device *cpu_dev,
 	 * is always appended to the table (so, at the end of it, right after
 	 * the cluster dvfs entries).
 	 */
-	writel(num_entries, ddata->base + sregs->reg_seq1);
+	if (apm_vc)
+		writel(apm_vc, ddata->base + sregs->reg_seq1);
 	ret = qcom_scm_io_writel(SEQUENCER_REG(seq_addr, SEQ_APM_CROSSOVER_VC), num_entries);
 	if (ret)
 		goto out;
@@ -1046,7 +1048,8 @@ static int qcom_cpufreq_hw_write_lut(struct device *cpu_dev,
 	if (ret)
 		goto out;
 
-	ret = qcom_scm_io_writel(SEQUENCER_REG(seq_addr, SEQ_APM_THRESH_PREVC), apm_vc - 1);
+	ret = qcom_scm_io_writel(SEQUENCER_REG(seq_addr, SEQ_APM_THRESH_PREVC),
+				 apm_vc ? apm_vc - 1 : SEQ_MINUS_ONE);
 	if (ret)
 		goto out;
 

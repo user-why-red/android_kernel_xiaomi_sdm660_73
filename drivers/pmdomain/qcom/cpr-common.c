@@ -5,6 +5,7 @@
  */
 
 #include <linux/bitops.h>
+#include <linux/cleanup.h>
 #include <linux/clk.h>
 #include <linux/debugfs.h>
 #include <linux/err.h>
@@ -225,40 +226,61 @@ unsigned int cpr_get_fuse_corner(struct dev_pm_opp *opp, u32 tid)
 }
 EXPORT_SYMBOL_GPL(cpr_get_fuse_corner);
 
-u64 cpr_get_opp_hz_for_req(struct dev_pm_opp *ref,
-				     struct device *cpu_dev)
+static bool cpr_opp_is_supported(struct device_node *np, u32 supported_hw)
 {
-	u64 rate = 0;
-	struct device_node *ref_np;
-	struct device_node *desc_np;
-	struct device_node *child_np = NULL;
-	struct device_node *child_req_np = NULL;
+	int i, count;
+	u32 val;
 
-	desc_np = dev_pm_opp_of_get_opp_desc_node(cpu_dev);
+	count = of_property_count_u32_elems(np, "opp-supported-hw");
+	if (!supported_hw || count <= 0)
+		return true;
+
+	for (i = 0; i < count; i++) {
+		if (!of_property_read_u32_index(np, "opp-supported-hw", i, &val) &&
+		    (val & supported_hw))
+			return true;
+	}
+
+	return false;
+}
+
+/**
+ * cpr_get_opp_hz_for_req() - Get the CPU frequency requiring a CPR level
+ * @ref:          OPP of the CPR level
+ * @cpu_dev:      CPU device, or a device with the OF node of the CPU
+ * @supported_hw: Hardware version, matched with the single-cell
+ *                opp-supported-hw of the CPU OPPs; zero matches all
+ *
+ * Return: the frequency in Hz, or zero if no CPU OPP requires @ref.
+ */
+u64 cpr_get_opp_hz_for_req(struct dev_pm_opp *ref, struct device *cpu_dev,
+			   u32 supported_hw)
+{
+	struct device_node *ref_np __free(device_node) = NULL;
+	struct device_node *desc_np __free(device_node) =
+		dev_pm_opp_of_get_opp_desc_node(cpu_dev);
+
 	if (!desc_np)
 		return 0;
 
 	ref_np = dev_pm_opp_get_of_node(ref);
 	if (!ref_np)
-		goto out_ref;
+		return 0;
 
-	for_each_available_child_of_node(desc_np, child_np) {
-		child_req_np = of_parse_phandle(child_np, "required-opps", 0);
+	for_each_available_child_of_node_scoped(desc_np, child_np) {
+		struct device_node *child_req_np __free(device_node) =
+			of_parse_phandle(child_np, "required-opps", 0);
+		u64 rate = 0;
 
-		if (child_np && child_req_np == ref_np) {
-			of_property_read_u64(child_np, "opp-hz", &rate);
-			goto out;
-		}
+		if (child_req_np != ref_np ||
+		    !cpr_opp_is_supported(child_np, supported_hw))
+			continue;
+
+		of_property_read_u64(child_np, "opp-hz", &rate);
+		return rate;
 	}
 
-out:
-	of_node_put(child_req_np);
-	of_node_put(child_np);
-	of_node_put(ref_np);
-out_ref:
-	of_node_put(desc_np);
-
-	return rate;
+	return 0;
 }
 EXPORT_SYMBOL_GPL(cpr_get_opp_hz_for_req);
 

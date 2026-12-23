@@ -1232,8 +1232,13 @@ static int cpr3_corner_init(struct cpr_thread *thread)
 		}
 		fnum = fc - 1;
 
-		freq = cpr_get_opp_hz_for_req(opp, thread->attached_cpu_dev);
+		/* The CPU OPPs use the speed bin as opp-supported-hw */
+		freq = cpr_get_opp_hz_for_req(opp, thread->attached_cpu_dev,
+					      drv->speed_bin < 32 ?
+					      BIT(drv->speed_bin) : 0);
 		if (!freq) {
+			dev_dbg(drv->dev, "level %u: no CPU OPP, %d corners\n",
+				level, max(level - 1, 0));
 			thread->num_corners = max(level - 1, 0);
 			end = &thread->corners[thread->num_corners - 1];
 			break;

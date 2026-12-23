@@ -854,7 +854,7 @@ static int cpr_corner_init(struct cpr_drv *drv)
 			return -EINVAL;
 		}
 		fnum = fc - 1;
-		freq = cpr_get_opp_hz_for_req(opp, drv->attached_cpu_dev);
+		freq = cpr_get_opp_hz_for_req(opp, drv->attached_cpu_dev, 0);
 		if (!freq) {
 			dev_pm_opp_put(opp);
 			return -EINVAL;

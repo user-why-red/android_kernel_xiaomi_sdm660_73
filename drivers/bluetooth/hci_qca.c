@@ -36,6 +36,7 @@
 
 #include <net/bluetooth/bluetooth.h>
 #include <net/bluetooth/hci_core.h>
+#include <net/bluetooth/hci_drv.h>
 
 #include "hci_uart.h"
 #include "btqca.h"
@@ -45,6 +46,16 @@
 #define HCI_IBS_WAKE_IND	0xFD
 #define HCI_IBS_WAKE_ACK	0xFC
 #define HCI_MAX_IBS_SIZE	10
+
+/*
+ * The FM radio of the WCN3990 takes commands and sends events on the UART
+ * next to HCI, with their own packet types but laid out like HCI commands
+ * and events. They go to and from userspace as HCI Drv packets.
+ */
+#define QCA_FM_CMD_PKT		0x11
+#define QCA_FM_EVT_PKT		0x14
+#define QCA_DRV_OP_FM_CMD	hci_opcode_pack(HCI_DRV_OGF_DRIVER_SPECIFIC, 0x000)
+#define QCA_DRV_EV_FM_EVT	hci_opcode_pack(HCI_DRV_OGF_DRIVER_SPECIFIC, 0x000)
 
 #define IBS_WAKE_RETRANS_TIMEOUT_MS	100
 #define IBS_BTSOC_TX_IDLE_TIMEOUT	msecs_to_jiffies(200)
@@ -86,6 +97,7 @@ enum qca_capabilities {
 	QCA_CAP_WIDEBAND_SPEECH = BIT(0),
 	QCA_CAP_VALID_LE_STATES = BIT(1),
 	QCA_CAP_HFP_HW_OFFLOAD  = BIT(2),
+	QCA_CAP_FM              = BIT(3),
 };
 
 /* HCI_IBS transmit side sleep protocol states */
@@ -1252,6 +1264,39 @@ static int qca_recv_event(struct hci_dev *hdev, struct sk_buff *skb)
 	return hci_recv_frame(hdev, skb);
 }
 
+/* Pass an FM event up to userspace, wrapped in an HCI Drv event. */
+static int qca_recv_fm_event(struct hci_dev *hdev, struct sk_buff *skb)
+{
+	struct hci_drv_ev_hdr *hdr;
+	int err;
+
+	if (!hdev->hci_drv) {
+		bt_dev_warn_ratelimited(hdev, "FM event from a controller without FM");
+		kfree_skb(skb);
+		return 0;
+	}
+
+	err = skb_cow_head(skb, sizeof(*hdr));
+	if (err) {
+		kfree_skb(skb);
+		return err;
+	}
+
+	hdr = skb_push(skb, sizeof(*hdr));
+	hdr->opcode = cpu_to_le16(QCA_DRV_EV_FM_EVT);
+	hdr->len = cpu_to_le16(skb->len - sizeof(*hdr));
+	hci_skb_pkt_type(skb) = HCI_DRV_PKT;
+
+	return hci_recv_frame(hdev, skb);
+}
+
+#define QCA_FM_EVENT \
+	.type = QCA_FM_EVT_PKT, \
+	.hlen = HCI_EVENT_HDR_SIZE, \
+	.loff = 1, \
+	.lsize = 1, \
+	.maxlen = HCI_MAX_EVENT_SIZE
+
 #define QCA_IBS_SLEEP_IND_EVENT \
 	.type = HCI_IBS_SLEEP_IND, \
 	.hlen = 0, \
@@ -1281,6 +1326,7 @@ static const struct h4_recv_pkt qca_recv_pkts[] = {
 	{ QCA_IBS_WAKE_IND_EVENT,  .recv = qca_ibs_wake_ind  },
 	{ QCA_IBS_WAKE_ACK_EVENT,  .recv = qca_ibs_wake_ack  },
 	{ QCA_IBS_SLEEP_IND_EVENT, .recv = qca_ibs_sleep_ind },
+	{ QCA_FM_EVENT,            .recv = qca_recv_fm_event },
 };
 
 static int qca_recv(struct hci_uart *hu, const void *data, int count)
@@ -2095,6 +2141,81 @@ out:
 	return ret;
 }
 
+static const struct {
+	u16 opcode;
+	const char *desc;
+} qca_hci_drv_supported_commands[] = {
+	{ HCI_DRV_OP_READ_INFO, "Read Info" },
+	{ QCA_DRV_OP_FM_CMD, "FM Command" },
+};
+
+static int qca_hci_drv_read_info(struct hci_dev *hdev, void *data,
+				 u16 data_len)
+{
+	struct hci_drv_rp_read_info *rp;
+	u16 num = ARRAY_SIZE(qca_hci_drv_supported_commands);
+	size_t rp_size = struct_size(rp, supported_commands, num);
+	int err, i;
+
+	rp = kmalloc(rp_size, GFP_KERNEL);
+	if (!rp)
+		return -ENOMEM;
+
+	strscpy_pad(rp->driver_name, KBUILD_MODNAME);
+	rp->num_supported_commands = cpu_to_le16(num);
+	for (i = 0; i < num; i++)
+		rp->supported_commands[i] =
+			cpu_to_le16(qca_hci_drv_supported_commands[i].opcode);
+
+	err = hci_drv_cmd_complete(hdev, HCI_DRV_OP_READ_INFO,
+				   HCI_DRV_STATUS_SUCCESS, rp, rp_size);
+	kfree(rp);
+	return err;
+}
+
+/* Send an FM command, laid out like an HCI command, to the controller. */
+static int qca_hci_drv_fm_cmd(struct hci_dev *hdev, void *data, u16 data_len)
+{
+	struct hci_command_hdr *cmd = data;
+	struct sk_buff *skb;
+	int err;
+
+	if (data_len != sizeof(*cmd) + cmd->plen)
+		return hci_drv_cmd_status(hdev, QCA_DRV_OP_FM_CMD,
+					  HCI_DRV_STATUS_INVALID_PARAMETERS);
+
+	skb = bt_skb_alloc(data_len, GFP_KERNEL);
+	if (!skb)
+		return -ENOMEM;
+
+	skb_put_data(skb, data, data_len);
+	hci_skb_pkt_type(skb) = QCA_FM_CMD_PKT;
+
+	err = hdev->send(hdev, skb);
+	if (err < 0) {
+		kfree_skb(skb);
+		return err;
+	}
+
+	return hci_drv_cmd_status(hdev, QCA_DRV_OP_FM_CMD,
+				  HCI_DRV_STATUS_SUCCESS);
+}
+
+static const struct hci_drv_handler qca_hci_drv_common_handlers[] = {
+	{ qca_hci_drv_read_info, HCI_DRV_READ_INFO_SIZE },
+};
+
+static const struct hci_drv_handler qca_hci_drv_specific_handlers[] = {
+	{ qca_hci_drv_fm_cmd, HCI_COMMAND_HDR_SIZE, true },
+};
+
+static struct hci_drv qca_hci_drv = {
+	.common_handler_count	= ARRAY_SIZE(qca_hci_drv_common_handlers),
+	.common_handlers	= qca_hci_drv_common_handlers,
+	.specific_handler_count	= ARRAY_SIZE(qca_hci_drv_specific_handlers),
+	.specific_handlers	= qca_hci_drv_specific_handlers,
+};
+
 static const struct hci_uart_proto qca_proto = {
 	.id		= HCI_UART_QCA,
 	.name		= "QCA",
@@ -2153,6 +2274,7 @@ static const struct qca_device_data qca_soc_data_wcn3990 __maybe_unused = {
 		{ "vddch0", 450000 },
 	},
 	.num_vregs = 4,
+	.capabilities = QCA_CAP_FM,
 };
 
 static const struct qca_device_data qca_soc_data_wcn3991 __maybe_unused = {
@@ -2577,6 +2699,9 @@ static int qca_serdev_probe(struct serdev_device *serdev)
 
 		if (data->capabilities & QCA_CAP_HFP_HW_OFFLOAD)
 			qcadev->support_hfp_hw_offload = true;
+
+		if (data->capabilities & QCA_CAP_FM)
+			hdev->hci_drv = &qca_hci_drv;
 	}
 
 	return 0;

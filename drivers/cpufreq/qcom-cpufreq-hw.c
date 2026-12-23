@@ -1814,14 +1814,26 @@ static int qcom_cpufreq_hw_driver_probe(struct platform_device *pdev)
 	xo_rate = clk_get_rate(clk);
 	clk_put(clk);
 
-	clk = clk_get(dev, "alternate");
-	if (IS_ERR(clk))
-		return PTR_ERR(clk);
+	/*
+	 * When the OSM is programmed here, its lowest LUT entry runs the CPUs
+	 * from the alternate clock: keep it enabled for as long as we are.
+	 */
+	if (!soc_data->uses_tz) {
+		clk = devm_clk_get_enabled(dev, "alternate");
+		if (IS_ERR(clk))
+			return dev_err_probe(dev, PTR_ERR(clk),
+					     "Failed to enable alternate clock\n");
+	} else {
+		clk = clk_get(dev, "alternate");
+		if (IS_ERR(clk))
+			return PTR_ERR(clk);
+	}
 
 	clk_div = soc_data->clk_hw_div ? soc_data->clk_hw_div : 1;
 	cpu_hw_rate = clk_get_rate(clk) / clk_div;
 
-	clk_put(clk);
+	if (soc_data->uses_tz)
+		clk_put(clk);
 
 	cpufreq_qcom_hw_driver.driver_data = pdev;
 

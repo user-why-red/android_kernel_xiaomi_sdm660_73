@@ -831,6 +831,32 @@
 	status = "okay";
 };
 
+&slim_qca {
+	status = "okay";
+
+	slim@3 {
+		reg = <3>;
+		#address-cells = <2>;
+		#size-cells = <0>;
+
+		wcn3990_ifd: ifd@0,0 {
+			compatible = "slim217,220";
+			reg = <0 0>;
+		};
+
+		wcn3990_slim: bt-fm@1,0 {
+			compatible = "slim217,220";
+			reg = <1 0>;
+			slim-ifc-dev = <&wcn3990_ifd>;
+			#sound-dai-cells = <1>;
+		};
+	};
+};
+
+&slimbam_qca {
+	status = "okay";
+};
+
 &sound {
 	compatible = "qcom,sdm660-sndcard";
 	model = "Xiaomi Redmi Note 5 Pro";
@@ -947,6 +973,32 @@
 
 		codec {
 			sound-dai = <&pm660l_codec 1>, <&lpass_codec 1>;
+		};
+	};
+
+	slim7-rx-dai-link {
+		link-name = "Bluetooth SCO Playback";
+		cpu {
+			sound-dai = <&q6afedai SLIMBUS_7_RX>;
+		};
+		platform {
+			sound-dai = <&q6routing>;
+		};
+		codec {
+			sound-dai = <&wcn3990_slim 0>;
+		};
+	};
+
+	slim7-tx-dai-link {
+		link-name = "Bluetooth SCO Capture";
+		cpu {
+			sound-dai = <&q6afedai SLIMBUS_7_TX>;
+		};
+		platform {
+			sound-dai = <&q6routing>;
+		};
+		codec {
+			sound-dai = <&wcn3990_slim 1>;
 		};
 	};
 };

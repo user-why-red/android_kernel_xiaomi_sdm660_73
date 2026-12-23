@@ -477,7 +477,8 @@ static int q6slim_set_channel_map(struct snd_soc_dai *dai,
 	struct q6afe_port_config *pcfg = &dai_data->port_config[dai->id];
 	int i;
 
-	if (dai->id & 0x1) {
+	/* Port IDs past SLIMBUS_6 no longer alternate RX and TX */
+	if (snd_soc_dai_get_pcm_stream(dai, SNDRV_PCM_STREAM_CAPTURE)->channels_min) {
 		/* TX */
 		if (!tx_slot) {
 			pr_err("%s: tx slot not found\n", __func__);

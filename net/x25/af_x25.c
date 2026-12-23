@@ -228,6 +228,7 @@ static int x25_device_event(struct notifier_block *this, unsigned long event,
 			break;
 		case NETDEV_PRE_TYPE_CHANGE:
 		case NETDEV_UNREGISTER:
+			x25_route_device_down(dev);
 			x25_link_device_down(dev);
 			break;
 		case NETDEV_CHANGE:
@@ -816,7 +817,7 @@ static int x25_connect(struct socket *sock, struct sockaddr_unsized *uaddr,
 	/* Now the loop */
 	rc = -EINPROGRESS;
 	if (sk->sk_state != TCP_ESTABLISHED && (flags & O_NONBLOCK))
-		goto out;
+		goto out_put_route;
 
 	rc = x25_wait_for_connection_establishment(sk);
 	if (rc)

@@ -1313,6 +1313,7 @@ static int cpr3_corner_init(struct cpr_thread *thread)
 	 */
 	for (i = 0; corner <= end; corner++, i++) {
 		int ro_fac, sf_idx, vadj, prev_quot;
+		struct fuse_corner_data sdata;
 		u64 freq_diff_mhz;
 
 		fnum = cdata[i].fuse_corner;
@@ -1328,13 +1329,30 @@ static int cpr3_corner_init(struct cpr_thread *thread)
 		corner->fuse_corner = fuse;
 		corner->freq = cdata[i].freq;
 		corner->uV = fuse->uV;
+		corner->quot_adjust = 0;
+
+		sf_idx = tdesc->ro_scaling_factor_common ? 0 : fnum;
+		ro_fac = tdesc->ro_scaling_factor[sf_idx][fuse->ring_osc_idx];
 
 		if (prev_fuse) {
-			if (prev_fuse->ring_osc_idx == fuse->ring_osc_idx)
+			sdata = *fdata;
+
+			if (prev_fuse->ring_osc_idx == fuse->ring_osc_idx) {
 				quot_offset = NULL;
+			} else {
+				/*
+				 * The fused quotient offset is relative to the
+				 * unadjusted quotients: account for the closed
+				 * loop adjustment of both fuse corners, measured
+				 * on the ring oscillator of the upper one.
+				 */
+				sdata.quot_offset_adjust +=
+					cpr3_adjust_quot(ro_fac, fdata->volt_cloop_adjust) -
+					cpr3_adjust_quot(ro_fac, fdata[-1].volt_cloop_adjust);
+			}
 
 			scaling = cpr_calculate_scaling(drv->dev, quot_offset,
-							fdata, corner);
+							&sdata, corner);
 			if (scaling < 0)
 				return scaling;
 
@@ -1344,31 +1362,30 @@ static int cpr3_corner_init(struct cpr_thread *thread)
 			corner->quot_adjust = scaling * freq_diff_mhz;
 			do_div(corner->quot_adjust, 1000);
 
-			/* Fine-tune QUOT (closed-loop) based on fixed values */
-			sf_idx = tdesc->ro_scaling_factor_common ? 0 : fnum;
-			ro_fac = tdesc->ro_scaling_factor[sf_idx][fuse->ring_osc_idx];
-			vadj = cdata[i].cloop_vadj;
-			corner->quot_adjust -= cpr3_adjust_quot(ro_fac, vadj);
-			dev_vdbg(drv->dev, "Quot fine-tuning to %d for post-vadj=%d\n",
-				 corner->quot_adjust, vadj);
+			corner->uV = cpr_interpolate(corner,
+						     drv->vreg_step, fdata);
+		}
 
-			/*
-			 * Make sure that we scale (up) monotonically.
-			 * P.S.: Fuse quots can never be descending.
-			 */
+		/* Fine-tune QUOT (closed-loop) based on fixed values */
+		vadj = cdata[i].cloop_vadj;
+		corner->quot_adjust -= cpr3_adjust_quot(ro_fac, vadj);
+		dev_vdbg(drv->dev, "Quot fine-tuning to %d for post-vadj=%d\n",
+			 corner->quot_adjust, vadj);
+
+		/*
+		 * Make sure that we scale (up) monotonically.
+		 * P.S.: Fuse quots can never be descending.
+		 */
+		if (i) {
 			prev_quot = prev_corner->fuse_corner->quot;
 			prev_quot -= prev_corner->quot_adjust;
 			if (fuse->quot - corner->quot_adjust < prev_quot) {
-				int new_adj = prev_corner->fuse_corner->quot;
+				int new_adj = fuse->quot - prev_quot;
 
-				new_adj -= fuse->quot;
 				dev_vdbg(drv->dev, "Monotonic increase forced: %d->%d\n",
 					 corner->quot_adjust, new_adj);
 				corner->quot_adjust = new_adj;
 			}
-
-			corner->uV = cpr_interpolate(corner,
-						     drv->vreg_step, fdata);
 		}
 		/* Negative fuse quotients are nonsense. */
 		if (fuse->quot < corner->quot_adjust)

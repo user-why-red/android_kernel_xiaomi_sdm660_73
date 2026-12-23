@@ -1830,9 +1830,21 @@ static int qcom_cpufreq_hw_driver_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to find icc paths\n");
 
-	for (num_domains = 0; num_domains < MAX_FREQ_DOMAINS; num_domains++)
+	for (num_domains = 0; num_domains < MAX_FREQ_DOMAINS; num_domains++) {
+		char name[] = "freq-domainX";
+
+		/*
+		 * The OSM programming needs some more iospaces after the
+		 * frequency domains: only count the latter there.
+		 */
+		snprintf(name, sizeof(name), "freq-domain%d", num_domains);
+		if (!soc_data->uses_tz &&
+		    !platform_get_resource_byname(pdev, IORESOURCE_MEM, name))
+			break;
+
 		if (!platform_get_resource(pdev, IORESOURCE_MEM, num_domains))
 			break;
+	}
 
 	qcom_cpufreq.data = devm_kzalloc(dev, sizeof(struct qcom_cpufreq_data) * num_domains,
 					 GFP_KERNEL);

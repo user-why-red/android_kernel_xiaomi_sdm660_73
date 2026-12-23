@@ -478,6 +478,39 @@ out_power_put:
 	(void)pm_runtime_put_autosuspend(dev);
 }
 
+/* On IPA v2.x the modem's endpoints use BAM pipes, which the modem expects
+ * to find reset when it boots again.  Only the microcontroller can reset
+ * them safely, once the modem has stopped using them.
+ */
+static void ipa_modem_bam_reset(struct ipa *ipa)
+{
+	struct device *dev = ipa->dev;
+	u32 endpoint_id;
+	int ret;
+
+	ret = pm_runtime_get_sync(dev);
+	if (ret < 0) {
+		dev_err(dev, "error %d getting power to reset modem pipes\n",
+			ret);
+		goto out_power_put;
+	}
+
+	for_each_set_bit(endpoint_id, ipa->defined, ipa->endpoint_count) {
+		struct ipa_endpoint *endpoint = &ipa->endpoint[endpoint_id];
+
+		if (endpoint->ee_id != GSI_EE_MODEM)
+			continue;
+
+		ret = ipa_uc_reset_pipe(ipa, endpoint_id, endpoint->toward_ipa);
+		if (ret)
+			dev_err(dev, "error %d resetting modem pipe %u\n",
+				ret, endpoint_id);
+	}
+
+out_power_put:
+	(void)pm_runtime_put_autosuspend(dev);
+}
+
 static int ipa_modem_notify(struct notifier_block *nb, unsigned long action,
 			    void *data)
 {
@@ -505,6 +538,8 @@ static int ipa_modem_notify(struct notifier_block *nb, unsigned long action,
 
 	case QCOM_SSR_AFTER_SHUTDOWN:
 		dev_info(dev, "received modem offline event\n");
+		if (ipa->setup_complete && ipa->version <= IPA_VERSION_2_6L)
+			ipa_modem_bam_reset(ipa);
 		break;
 
 	default:

@@ -996,6 +996,18 @@
 	};
 };
 
+&cpuss0_thermal {
+	thermal-sensors = <&tsens 10>;
+};
+
+&cpuss1_thermal {
+	thermal-sensors = <&tsens 11>;
+};
+
+&gpu_thermal {
+	thermal-sensors = <&tsens 13>;
+};
+
 &tlmm {
 	compatible = "qcom,sdm660-pinctrl";
 };

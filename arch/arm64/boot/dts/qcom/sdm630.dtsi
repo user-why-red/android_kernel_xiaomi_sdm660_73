@@ -2698,10 +2698,10 @@
 			};
 		};
 
-		cpuss0-thermal {
+		cpuss0_thermal: cpuss0-thermal {
 			polling-delay-passive = <250>;
 
-			thermal-sensors = <&tsens 1>;
+			thermal-sensors = <&tsens 8>;
 
 			trips {
 				cpuss0_alert0: trip-point0 {
@@ -2712,10 +2712,10 @@
 			};
 		};
 
-		cpuss1-thermal {
+		cpuss1_thermal: cpuss1-thermal {
 			polling-delay-passive = <250>;
 
-			thermal-sensors = <&tsens 2>;
+			thermal-sensors = <&tsens 10>;
 
 			trips {
 				cpuss1_alert0: trip-point0 {
@@ -2726,39 +2726,19 @@
 			};
 		};
 
-		cpu0-thermal {
-			polling-delay-passive = <250>;
-
-			thermal-sensors = <&tsens 3>;
-
-			trips {
-				cpu0_alert0: trip-point0 {
-					temperature = <70000>;
-					hysteresis = <1000>;
-					type = "passive";
-				};
-
-				cpu0_crit: cpu-crit {
-					temperature = <110000>;
-					hysteresis = <1000>;
-					type = "critical";
-				};
-			};
-		};
-
-		cpu1-thermal {
+		cpu4-thermal {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens 4>;
 
 			trips {
-				cpu1_alert0: trip-point0 {
+				cpu4_alert0: trip-point0 {
 					temperature = <70000>;
 					hysteresis = <1000>;
 					type = "passive";
 				};
 
-				cpu1_crit: cpu-crit {
+				cpu4_crit: cpu-crit {
 					temperature = <110000>;
 					hysteresis = <1000>;
 					type = "critical";
@@ -2766,19 +2746,19 @@
 			};
 		};
 
-		cpu2-thermal {
+		cpu5-thermal {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens 5>;
 
 			trips {
-				cpu2_alert0: trip-point0 {
+				cpu5_alert0: trip-point0 {
 					temperature = <70000>;
 					hysteresis = <1000>;
 					type = "passive";
 				};
 
-				cpu2_crit: cpu-crit {
+				cpu5_crit: cpu-crit {
 					temperature = <110000>;
 					hysteresis = <1000>;
 					type = "critical";
@@ -2786,19 +2766,19 @@
 			};
 		};
 
-		cpu3-thermal {
+		cpu6-thermal {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens 6>;
 
 			trips {
-				cpu3_alert0: trip-point0 {
+				cpu6_alert0: trip-point0 {
 					temperature = <70000>;
 					hysteresis = <1000>;
 					type = "passive";
 				};
 
-				cpu3_crit: cpu-crit {
+				cpu6_crit: cpu-crit {
 					temperature = <110000>;
 					hysteresis = <1000>;
 					type = "critical";
@@ -2806,25 +2786,19 @@
 			};
 		};
 
-		/*
-		 * According to what downstream DTS says,
-		 * the entire power efficient cluster has
-		 * only a single thermal sensor.
-		 */
-
-		pwr-cluster-thermal {
+		cpu7-thermal {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens 7>;
 
 			trips {
-				pwr_cluster_alert0: trip-point0 {
+				cpu7_alert0: trip-point0 {
 					temperature = <70000>;
 					hysteresis = <1000>;
 					type = "passive";
 				};
 
-				pwr_cluster_crit: cpu-crit {
+				cpu7_crit: cpu-crit {
 					temperature = <110000>;
 					hysteresis = <1000>;
 					type = "critical";
@@ -2832,10 +2806,10 @@
 			};
 		};
 
-		gpu-thermal {
+		gpu_thermal: gpu-thermal {
 			polling-delay-passive = <250>;
 
-			thermal-sensors = <&tsens 8>;
+			thermal-sensors = <&tsens 2>;
 
 			cooling-maps {
 				map0 {

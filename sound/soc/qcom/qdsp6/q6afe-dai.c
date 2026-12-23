@@ -25,6 +25,7 @@ struct q6afe_dai_priv_data {
 	uint32_t invert_sync;
 	uint32_t data_delay;
 	uint32_t data_align;
+	uint32_t slim_dev_id;
 };
 
 struct q6afe_dai_data {
@@ -42,6 +43,7 @@ static int q6slim_hw_params(struct snd_pcm_substream *substream,
 	struct q6afe_dai_data *dai_data = dev_get_drvdata(dai->dev);
 	struct q6afe_slim_cfg *slim = &dai_data->port_config[dai->id].slim;
 
+	slim->dev_id = dai_data->priv[dai->id].slim_dev_id;
 	slim->sample_rate = params_rate(params);
 
 	switch (params_format(params)) {
@@ -1190,6 +1192,12 @@ static void of_q6afe_parse_dai_data(struct device *dev,
 				dev_err(dev, "No Data align from DT\n");
 				break;
 			}
+			break;
+		case SLIMBUS_0_RX ... SLIMBUS_6_TX:
+		case SLIMBUS_7_RX ... SLIMBUS_8_TX:
+			/* The first SLIMbus controller unless DT says otherwise */
+			of_property_read_u32(node, "qcom,slimbus-dev-id",
+					     &data->priv[id].slim_dev_id);
 			break;
 		default:
 			break;

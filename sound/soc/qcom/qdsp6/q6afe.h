@@ -167,6 +167,7 @@ struct q6afe_hdmi_cfg {
 
 struct q6afe_slim_cfg {
 	u32	sample_rate;
+	u16	dev_id;
 	u16	bit_width;
 	u16	data_format;
 	u16	num_channels;

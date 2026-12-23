@@ -750,9 +750,10 @@ static int spmi_haptics_play_effect(struct input_dev *dev, void *data,
 	dev_dbg(haptics->dev, "%s: Rumbling with strong: %d and weak: %d", __func__,
 		effect->u.rumble.strong_magnitude, effect->u.rumble.weak_magnitude);
 
-	haptics->magnitude = effect->u.rumble.strong_magnitude >> 8;
+	/* The weak motor counts for a quarter of the strong one. */
+	haptics->magnitude = effect->u.rumble.strong_magnitude;
 	if (!haptics->magnitude)
-		haptics->magnitude = effect->u.rumble.weak_magnitude >> 10;
+		haptics->magnitude = effect->u.rumble.weak_magnitude >> 2;
 
 	if (!haptics->magnitude) {
 		atomic_set(&haptics->active, 0);
@@ -761,8 +762,8 @@ static int spmi_haptics_play_effect(struct input_dev *dev, void *data,
 
 	atomic_set(&haptics->active, 1);
 
-	haptics->vmax = ((HAP_VMAX_MAX_MV - HAP_VMAX_MIN_MV) * haptics->magnitude) / 100 +
-					HAP_VMAX_MIN_MV;
+	haptics->vmax = (HAP_VMAX_MAX_MV - HAP_VMAX_MIN_MV) * haptics->magnitude / U16_MAX +
+			HAP_VMAX_MIN_MV;
 
 	dev_dbg(haptics->dev, "%s: magnitude: %d, vmax: %d", __func__,
 		haptics->magnitude, haptics->vmax);

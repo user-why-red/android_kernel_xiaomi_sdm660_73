@@ -1942,7 +1942,7 @@ static const struct cpr_acc_desc msm8998_cpr_acc_desc = {
 static const int sdm630_gold_scaling_factor[][CPR3_RO_COUNT] = {
 	/* Same RO factors for all fuse corners */
 	{
-		4040, 3230,    0, 2210, 2560, 2450, 2230, 2220,
+		4040, 4230,    0, 2210, 2560, 2450, 2230, 2220,
 		2410, 2300, 2560, 2470, 1600, 3120, 2620, 2280
 	}
 };

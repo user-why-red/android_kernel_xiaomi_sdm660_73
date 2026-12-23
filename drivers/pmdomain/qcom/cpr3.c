@@ -178,6 +178,11 @@ enum cpr_type {
  * @step_quot_init_max: Maximum achievable step quotient for this corner
  * @num_fuse_corners:   Number of valid entries in fuse_corner_data
  * @fuse_corner_data:   Parameters for calculation of each fuse corner
+ * @fuse_fmax_hz:       Optional interpolation frequency of each fuse corner,
+ *                      num_fuse_corners entries for each speed bin
+ * @num_speed_bins:     Number of speed bins in fuse_fmax_hz
+ * @corner_floor_uV:    Optional floor voltage of each corner (OPP level)
+ * @num_corner_floors:  Number of entries in corner_floor_uV
  */
 struct cpr_thread_desc {
 	u8		controller_id;
@@ -192,6 +197,10 @@ struct cpr_thread_desc {
 	u8		step_quot_init_max;
 	unsigned int	num_fuse_corners;
 	struct fuse_corner_data *fuse_corner_data;
+	const u64	*fuse_fmax_hz;
+	u8		num_speed_bins;
+	const int	*corner_floor_uV;
+	unsigned int	num_corner_floors;
 };
 
 /*
@@ -1278,6 +1287,26 @@ static int cpr3_corner_init(struct cpr_thread *thread)
 	}
 
 	/*
+	 * Some speed bins run at a lower Fmax than the one the fuse corners
+	 * have been characterized at: interpolate at the latter, as those
+	 * frequencies may not be in the OPP table at all.
+	 */
+	if (tdesc->fuse_fmax_hz && drv->speed_bin < tdesc->num_speed_bins) {
+		const u64 *fmax = &tdesc->fuse_fmax_hz[drv->speed_bin *
+						       tdesc->num_fuse_corners];
+
+		for (i = 0; i < tdesc->num_fuse_corners; i++) {
+			fuse = &thread->fuse_corners[i];
+
+			if (fmax[i] < fuse->max_freq) {
+				dev_err(drv->dev, "fuse corner %d: OPP above Fmax\n", i);
+				return -EINVAL;
+			}
+			fuse->max_freq = fmax[i];
+		}
+	}
+
+	/*
 	 * Get the quotient adjustment scaling factor, according to:
 	 *
 	 * scaling = min(1000 * (QUOT(corner_N) - QUOT(corner_N-1))
@@ -1406,7 +1435,11 @@ static int cpr3_corner_init(struct cpr_thread *thread)
 
 		corner->uV = roundup(corner->uV, drv->vreg_step);
 		corner->max_uV = fuse->max_uV;
-		corner->min_uV = fuse->min_uV;
+		if (i < tdesc->num_corner_floors)
+			corner->min_uV = roundup(tdesc->corner_floor_uV[i],
+						 drv->vreg_step);
+		else
+			corner->min_uV = fuse->min_uV;
 		corner->uV = clamp(corner->uV, corner->min_uV, corner->max_uV);
 		dev_vdbg(drv->dev, "Clamped after interpolation: [%d %d %d]\n",
 			 corner->min_uV, corner->uV, corner->max_uV);

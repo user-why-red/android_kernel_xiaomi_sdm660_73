@@ -4,6 +4,8 @@
  * Copyright (C) 2018-2024 Linaro Ltd.
  */
 
+#include <linux/bitfield.h>
+#include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/pm_runtime.h>
@@ -122,6 +124,17 @@ enum ipa_uc_command {
 	IPA_UC_COMMAND_GSI_CH_EMPTY	= 0xa,
 };
 
+/* How long to wait for the microcontroller to complete a command */
+#define IPA_UC_CMD_TIMEOUT_MS		10000
+
+/* Fields of the response parameter of a CMD_COMPLETED response */
+#define UC_CMD_COMPLETED_OP_FMASK	GENMASK(7, 0)
+#define UC_CMD_COMPLETED_STATUS_FMASK	GENMASK(15, 8)
+
+/* Fields of the RESET_PIPE command parameter */
+#define UC_RESET_PIPE_NUM_FMASK		GENMASK(7, 0)
+#define UC_RESET_PIPE_FROM_IPA_FMASK	GENMASK(15, 8)
+
 /** enum ipa_uc_response - microcontroller response codes */
 enum ipa_uc_response {
 	IPA_UC_RESPONSE_NO_OP		= 0x0,
@@ -157,6 +170,24 @@ static void ipa_uc_event_handler(struct ipa *ipa)
 		dev_err(dev, "unsupported microcontroller event %u\n",
 			event);
 	/* The LOG_INFO event can be safely ignored */
+}
+
+/* The microcontroller has answered a command sent by ipa_uc_command() */
+static void ipa_uc_cmd_completed(struct ipa *ipa)
+{
+	u32 param = le32_to_cpu(UC_FIELD(ipa, response_param));
+	u32 op = u32_get_bits(param, UC_CMD_COMPLETED_OP_FMASK);
+
+	if (op != ipa->uc_cmd_pending) {
+		dev_warn(ipa->dev,
+			 "microcontroller completed unexpected command %u\n",
+			 op);
+		return;
+	}
+
+	ipa->uc_cmd_status = u32_get_bits(param, UC_CMD_COMPLETED_STATUS_FMASK);
+	ipa->uc_cmd_pending = IPA_UC_COMMAND_NO_OP;
+	complete(&ipa->uc_cmd_done);
 }
 
 /* Microcontroller response IPA interrupt handler */
@@ -196,6 +227,9 @@ static void ipa_uc_response_hdlr(struct ipa *ipa)
 		ipa_power_retention(ipa, true);
 		dev_dbg(dev, "microcontroller ready; signalling QMI\n");
 		ipa_qmi_signal_uc_loaded(ipa);
+		break;
+	case IPA_UC_RESPONSE_CMD_COMPLETED:
+		ipa_uc_cmd_completed(ipa);
 		break;
 	default:
 		dev_warn(dev, "unsupported microcontroller response %u\n",
@@ -338,6 +372,51 @@ static void send_uc_command(struct ipa *ipa, u32 command, u32 command_param)
 	val = reg_bit(reg, UC_INTR);
 
 	iowrite32(val, ipa->reg_virt + reg_offset(reg));
+}
+
+/* Send a command to the microcontroller and wait for it to complete */
+static int ipa_uc_command(struct ipa *ipa, u32 command, u32 command_param)
+{
+	unsigned long timeout = msecs_to_jiffies(IPA_UC_CMD_TIMEOUT_MS);
+	int ret = 0;
+
+	if (!ipa->uc_loaded)
+		return -ENODEV;
+
+	mutex_lock(&ipa->uc_cmd_lock);
+
+	reinit_completion(&ipa->uc_cmd_done);
+	ipa->uc_cmd_status = 0;
+	ipa->uc_cmd_pending = command;
+
+	send_uc_command(ipa, command, command_param);
+
+	if (!wait_for_completion_timeout(&ipa->uc_cmd_done, timeout)) {
+		ipa->uc_cmd_pending = IPA_UC_COMMAND_NO_OP;
+		ret = -ETIMEDOUT;
+	} else if (ipa->uc_cmd_status) {
+		ret = -EIO;
+	}
+
+	mutex_unlock(&ipa->uc_cmd_lock);
+
+	if (ret)
+		dev_err(ipa->dev, "microcontroller command %u failed: %d (status %u)\n",
+			command, ret, ipa->uc_cmd_status);
+
+	return ret;
+}
+
+/* Have the microcontroller reset the BAM pipe of an endpoint */
+int ipa_uc_reset_pipe(struct ipa *ipa, u32 endpoint_id, bool toward_ipa)
+{
+	u32 param;
+
+	param = u32_encode_bits(endpoint_id, UC_RESET_PIPE_NUM_FMASK);
+	param |= u32_encode_bits(toward_ipa ? 0 : 1,
+				 UC_RESET_PIPE_FROM_IPA_FMASK);
+
+	return ipa_uc_command(ipa, IPA_UC_COMMAND_RESET_PIPE, param);
 }
 
 /* Tell the microcontroller the AP is shutting down */

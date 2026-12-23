@@ -6,6 +6,8 @@
 #ifndef _IPA_UC_H_
 #define _IPA_UC_H_
 
+#include <linux/types.h>
+
 struct ipa;
 
 /**
@@ -49,5 +51,18 @@ void ipa_uc_power(struct ipa *ipa);
  * microcontroller of the event.
  */
 void ipa_uc_panic_notifier(struct ipa *ipa);
+
+/**
+ * ipa_uc_reset_pipe() - Have the microcontroller reset a BAM pipe
+ * @ipa:	IPA pointer
+ * @endpoint_id: Endpoint whose pipe is reset
+ * @toward_ipa:	Whether the endpoint carries data toward the IPA
+ *
+ * Only for IPA v2.x, which uses BAM.  The microcontroller waits for the
+ * pipe to drain before resetting it.
+ *
+ * Return:	0 if successful, or a negative error code
+ */
+int ipa_uc_reset_pipe(struct ipa *ipa, u32 endpoint_id, bool toward_ipa);
 
 #endif /* _IPA_UC_H_ */

@@ -72,6 +72,10 @@ struct ipa_smp2p;
  * @interrupt:		IPA Interrupt information
  * @uc_powered:		true if power is active by proxy for microcontroller
  * @uc_loaded:		true after microcontroller has reported it's ready
+ * @uc_cmd_lock:	Mutex serializing microcontroller commands
+ * @uc_cmd_done:	Completed when the microcontroller answers a command
+ * @uc_cmd_pending:	Command awaiting a microcontroller response
+ * @uc_cmd_status:	Status the microcontroller returned for that command
  * @reg_virt:		Virtual address used for IPA register access
  * @regs:		IPA register definitions
  * @mem_addr:		DMA address of IPA-local memory space
@@ -166,6 +170,10 @@ struct ipa {
 	struct ipa_interrupt *interrupt;
 	bool uc_powered;
 	bool uc_loaded;
+	struct mutex uc_cmd_lock;
+	struct completion uc_cmd_done;
+	u32 uc_cmd_pending;
+	u32 uc_cmd_status;
 
 	void __iomem *reg_virt;
 	const struct regs *regs;

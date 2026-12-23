@@ -2489,6 +2489,27 @@
 							#address-cells = <1>;
 							#size-cells = <0>;
 							#sound-dai-cells = <1>;
+
+							/* On the WCN3990 SLIMbus, slim_qca */
+							dai@155 {
+								reg = <SLIMBUS_7_RX>;
+								qcom,slimbus-dev-id = <1>;
+							};
+
+							dai@156 {
+								reg = <SLIMBUS_7_TX>;
+								qcom,slimbus-dev-id = <1>;
+							};
+
+							dai@157 {
+								reg = <SLIMBUS_8_RX>;
+								qcom,slimbus-dev-id = <1>;
+							};
+
+							dai@158 {
+								reg = <SLIMBUS_8_TX>;
+								qcom,slimbus-dev-id = <1>;
+							};
 						};
 					};
 

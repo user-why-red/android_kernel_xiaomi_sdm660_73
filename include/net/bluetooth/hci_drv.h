@@ -60,9 +60,14 @@ int hci_drv_cmd_complete(struct hci_dev *hdev, u16 cmd, u8 status, void *rp,
 			 size_t rp_len);
 int hci_drv_process_cmd(struct hci_dev *hdev, struct sk_buff *cmd_skb);
 
+/*
+ * A command takes exactly data_len bytes of parameters, or at least that
+ * many if variable_len is set, in which case func checks the rest.
+ */
 struct hci_drv_handler {
 	int (*func)(struct hci_dev *hdev, void *data, u16 data_len);
 	size_t data_len;
+	bool variable_len;
 };
 
 struct hci_drv {

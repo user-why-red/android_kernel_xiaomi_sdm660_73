@@ -96,7 +96,8 @@ int hci_drv_process_cmd(struct hci_dev *hdev, struct sk_buff *skb)
 		return hci_drv_cmd_status(hdev, opcode,
 					  HCI_DRV_STATUS_UNKNOWN_COMMAND);
 
-	if (len != handler->data_len)
+	if (len < handler->data_len ||
+	    (len != handler->data_len && !handler->variable_len))
 		return hci_drv_cmd_status(hdev, opcode,
 					  HCI_DRV_STATUS_INVALID_PARAMETERS);
 

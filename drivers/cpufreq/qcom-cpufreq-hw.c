@@ -889,7 +889,8 @@ static int qcom_cpufreq_hw_write_lut(struct device *cpu_dev,
 	u32 sreg, seq_addr, acc_lval = 0, last_spare = 1;
 	u8 num_entries = 0;
 	int apm_vc = INT_MAX, acc_vc = U8_MAX, acc_idx = 0;
-	int acc_val[SEQ_MEM_ACC_MAX_LEVELS], i, ret;
+	int acc_val[SEQ_MEM_ACC_MAX_LEVELS] = { 0, 1, 0, 1 };
+	int i, ret;
 
 	snprintf(osm_resname, sizeof(osm_resname), "osm-domain%d", index);
 
@@ -968,12 +969,11 @@ static int qcom_cpufreq_hw_write_lut(struct device *cpu_dev,
 		acc_idx++;
 	}
 
-	/* Sanity check: we *must* have two mem-acc crossovers (four values) */
-	if (acc_idx < SEQ_MEM_ACC_MAX_LEVELS - 1) {
-		dev_err(&pdev->dev, "Only found %i / 4 mem-acc crossover values", acc_idx + 1);
-		ret = -EINVAL;
-		goto out;
-	}
+	/*
+	 * Tables with less than three MEM-ACC levels, like the ones of some
+	 * SDM630 and SDM660 speed bins, leave the default 0-1 pairs in place
+	 * for the missing crossovers, as the downstream driver does.
+	 */
 
 	/*
 	 * Customized mem-acc corners, if any; in this case, the last corner

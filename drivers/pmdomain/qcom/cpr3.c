@@ -2206,6 +2206,208 @@ static const struct cpr_acc_desc sdm630_cpr_acc_desc = {
 	.cpr_desc = &sdm630_cpr_desc,
 };
 
+/*
+ * SDM660 and SDM636 have five fuse corners on both clusters, interpolated
+ * without caps. Speed bin 2 is not characterized on these SoCs.
+ */
+static const u64 sdm660_silver_fuse_fmax_hz[] = {
+	633600000, 902400000, 1113600000, 1401600000, 1843200000,
+	633600000, 902400000, 1113600000, 1401600000, 1843200000,
+	0, 0, 0, 0, 0,
+	633600000, 902400000, 1113600000, 1401600000, 1843200000,
+	633600000, 902400000, 1113600000, 1401600000, 1843200000,
+};
+
+static const u64 sdm660_gold_fuse_fmax_hz[] = {
+	1113600000, 1401600000, 1747200000, 2150400000, 2457600000,
+	1113600000, 1401600000, 1747200000, 2150400000, 2208000000,
+	0, 0, 0, 0, 0,
+	1113600000, 1401600000, 1747200000, 2150400000, 2208000000,
+	1113600000, 1401600000, 1747200000, 2150400000, 2208000000,
+};
+
+static const int sdm660_silver_corner_floor_uV[] = {
+	588000, 588000, 596000, 652000, 712000, 744000, 784000, 844000,
+};
+
+static const int sdm660_gold_corner_floor_uV[] = {
+	588000, 596000, 652000, 712000, 744000, 784000, 844000,
+};
+
+static const struct cpr_thread_desc sdm660_thread_silver = {
+	.controller_id = 0,
+	.hw_tid = 0,
+	.ro_scaling_factor = sdm630_silver_scaling_factor,
+	.ro_scaling_factor_common = true,
+	.sensor_range_start = 0,
+	.sensor_range_end = 6,
+	.init_voltage_step = 10000,
+	.init_voltage_width = 6,
+	.step_quot_init_min = 12,
+	.step_quot_init_max = 14,
+	.num_fuse_corners = 5,
+	.fuse_corner_data = (struct fuse_corner_data[]){
+		{
+			.ref_uV = 644000,
+			.max_uV = 724000,
+			.min_uV = 588000,
+			.range_uV = 32000,
+			.volt_cloop_adjust = -32000,
+			.volt_oloop_adjust = -4000,
+			.quot_scale = 1,
+			.quot_offset_scale = 5,
+		},
+		{
+			.ref_uV = 724000,
+			.max_uV = 724000,
+			.min_uV = 596000,
+			.range_uV = 32000,
+			.volt_cloop_adjust = -30000,
+			.volt_oloop_adjust = 4000,
+			.quot_scale = 1,
+			.quot_offset_scale = 5,
+		},
+		{
+			.ref_uV = 788000,
+			.max_uV = 788000,
+			.min_uV = 652000,
+			.range_uV = 40000,
+			.volt_cloop_adjust = -29000,
+			.volt_oloop_adjust = 7000,
+			.quot_scale = 1,
+			.quot_offset_scale = 5,
+		},
+		{
+			.ref_uV = 868000,
+			.max_uV = 868000,
+			.min_uV = 712000,
+			.range_uV = 44000,
+			.volt_cloop_adjust = -23000,
+			.volt_oloop_adjust = 19000,
+			.quot_scale = 1,
+			.quot_offset_scale = 5,
+		},
+		{
+			.ref_uV = 1068000,
+			.max_uV = 1068000,
+			.min_uV = 844000,
+			.range_uV = 40000,
+			.volt_cloop_adjust = -21000,
+			.volt_oloop_adjust = -8000,
+			.quot_scale = 1,
+			.quot_offset_scale = 5,
+		},
+	},
+	.fuse_fmax_hz = sdm660_silver_fuse_fmax_hz,
+	.num_speed_bins = 5,
+	.corner_floor_uV = sdm660_silver_corner_floor_uV,
+	.num_corner_floors = ARRAY_SIZE(sdm660_silver_corner_floor_uV),
+};
+
+static const struct cpr_thread_desc sdm660_thread_gold = {
+	.controller_id = 1,
+	.hw_tid = 0,
+	.ro_scaling_factor = sdm630_gold_scaling_factor,
+	.ro_scaling_factor_common = true,
+	.sensor_range_start = 0,
+	.sensor_range_end = 9,
+	.init_voltage_step = 10000,
+	.init_voltage_width = 6,
+	.step_quot_init_min = 12,
+	.step_quot_init_max = 14,
+	.num_fuse_corners = 5,
+	.fuse_corner_data = (struct fuse_corner_data[]){
+		{
+			.ref_uV = 724000,
+			.max_uV = 724000,
+			.min_uV = 596000,
+			.range_uV = 40000,
+			.volt_cloop_adjust = -22000,
+			.volt_oloop_adjust = 16000,
+			.quot_scale = 1,
+			.quot_offset_scale = 5,
+		},
+		{
+			.ref_uV = 788000,
+			.max_uV = 788000,
+			.min_uV = 652000,
+			.range_uV = 40000,
+			.volt_cloop_adjust = -9000,
+			.volt_oloop_adjust = 27000,
+			.quot_scale = 1,
+			.quot_offset_scale = 5,
+		},
+		{
+			.ref_uV = 868000,
+			.max_uV = 868000,
+			.min_uV = 712000,
+			.range_uV = 40000,
+			.volt_cloop_adjust = -7000,
+			.volt_oloop_adjust = 39000,
+			.quot_scale = 1,
+			.quot_offset_scale = 5,
+		},
+		{
+			.ref_uV = 988000,
+			.max_uV = 988000,
+			.min_uV = 784000,
+			.range_uV = 66000,
+			.volt_cloop_adjust = -2000,
+			.volt_oloop_adjust = 39000,
+			.quot_scale = 1,
+			.quot_offset_scale = 5,
+		},
+		{
+			.ref_uV = 1068000,
+			.max_uV = 1068000,
+			.min_uV = 844000,
+			.range_uV = 40000,
+			.volt_cloop_adjust = 11000,
+			.volt_oloop_adjust = 20000,
+			.quot_scale = 1,
+			.quot_offset_scale = 5,
+		},
+	},
+	.fuse_fmax_hz = sdm660_gold_fuse_fmax_hz,
+	.num_speed_bins = 5,
+	.corner_floor_uV = sdm660_gold_corner_floor_uV,
+	.num_corner_floors = ARRAY_SIZE(sdm660_gold_corner_floor_uV),
+};
+
+static const struct cpr_desc sdm660_cpr_desc = {
+	.cpr_type = CTRL_TYPE_CPRH,
+	.num_threads = 2,
+	.apm_threshold = 872000,
+	.apm_crossover = 872000,
+	.apm_hysteresis = 20000,
+	.cpr_base_voltage = 400000,
+	.cpr_max_voltage = 1300000,
+	.timer_delay_us = 5000,
+	.timer_cons_up = 0,
+	.timer_cons_down = 2,
+	.up_threshold = 2,
+	.down_threshold = 2,
+	.idle_clocks = 15,
+	.count_mode = CPR3_CPR_CTL_COUNT_MODE_ALL_AT_ONCE_MIN,
+	.count_repeat = 14,
+	.gcnt_us = 1,
+	.vreg_step_fixed = 4000,
+	.vreg_step_up_limit = 1,
+	.vreg_step_down_limit = 1,
+	.vdd_settle_time_us = 34,
+	.corner_settle_time_us = 5,
+	.reduce_to_corner_uV = true,
+	.hw_closed_loop_en = true,
+	.threads = (const struct cpr_thread_desc *[]) {
+		&sdm660_thread_silver,
+		&sdm660_thread_gold,
+	},
+};
+
+static const struct cpr_acc_desc sdm660_cpr_acc_desc = {
+	.cpr_desc = &sdm660_cpr_desc,
+};
+
 static int cpr_power_off(struct generic_pm_domain *domain)
 {
 	struct cpr_thread *thread = container_of(domain, struct cpr_thread, pd);
@@ -2738,6 +2940,7 @@ static void cpr_remove(struct platform_device *pdev)
 static const struct of_device_id cpr3_match_table[] = {
 	{ .compatible = "qcom,msm8998-cprh", .data = &msm8998_cpr_acc_desc },
 	{ .compatible = "qcom,sdm630-cprh", .data = &sdm630_cpr_acc_desc },
+	{ .compatible = "qcom,sdm660-cprh", .data = &sdm660_cpr_acc_desc },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, cpr3_match_table);

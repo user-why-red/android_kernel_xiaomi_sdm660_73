@@ -49,6 +49,16 @@ patternProperties:
           minimum: 0
           maximum: 3
 
+      qcom,slimbus-dev-id:
+        $ref: /schemas/types.yaml#/definitions/uint32
+        enum: [0, 1]
+        default: 0
+        description:
+          SLIMbus controller of the DSP that a SLIMbus dai runs on, for
+          SoCs with more than one.
+            0 = First SLIMbus controller
+            1 = Second SLIMbus controller
+
       qcom,tdm-sync-mode:
         $ref: /schemas/types.yaml#/definitions/uint32
         enum: [0, 1, 2]

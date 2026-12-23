@@ -1410,16 +1410,15 @@ static int cpr3_corner_init(struct cpr_thread *thread)
 		if (corner->uV < prev_corner->uV)
 			corner->uV = prev_corner->uV;
 
-		corner->last_uV = corner->uV;
-
 		/* Reduce the ceiling voltage if needed */
 		if (desc->reduce_to_corner_uV && corner->uV < corner->max_uV)
 			corner->max_uV = corner->uV;
 		else if (desc->reduce_to_fuse_uV && fuse->uV < corner->max_uV)
 			corner->max_uV = max(corner->min_uV, fuse->uV);
 
-		corner->min_uV = max(corner->max_uV - fdata->range_uV,
-				     corner->min_uV);
+		corner->min_uV = max_t(int, roundup(corner->max_uV - fdata->range_uV,
+						    drv->vreg_step),
+				       corner->min_uV);
 
 		/*
 		 * Adjust per-corner floor and ceiling voltages so that
@@ -1434,6 +1433,14 @@ static int cpr3_corner_init(struct cpr_thread *thread)
 			cpr3_restrict_corner(corner, desc->mem_acc_threshold,
 					     0, drv->vreg_step);
 
+		/* Floor voltages have to increase monotonically, too */
+		if (corner->min_uV < prev_corner->min_uV) {
+			corner->min_uV = prev_corner->min_uV;
+			corner->uV = max(corner->uV, corner->min_uV);
+			corner->max_uV = max(corner->max_uV, corner->min_uV);
+		}
+
+		corner->last_uV = corner->uV;
 		prev_corner = corner;
 		dev_dbg(drv->dev, "corner %d: [%d %d %d] scaling %d quot %d\n", i,
 			corner->min_uV, corner->uV, corner->max_uV, scaling,

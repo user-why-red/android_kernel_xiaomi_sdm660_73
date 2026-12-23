@@ -352,6 +352,7 @@
 #define SDP_CURRENT_UA					500000
 #define CDP_CURRENT_UA					1500000
 #define DCP_CURRENT_UA					1500000
+#define FLOAT_CURRENT_UA				1000000
 #define CURRENT_MAX_UA					DCP_CURRENT_UA
 
 /* pmi8998 registers represent current in increments of 1/40th of an amp */
@@ -591,9 +592,17 @@ static int smb_set_current_limit(struct smb_chip *chip, unsigned int val)
 			    val_raw);
 }
 
+/*
+ * USBIN_CURRENT_LIMIT_CFG only applies in high current mode with the ICL
+ * override set. A standard port is left in the hardware's USB 2.0 500 mA
+ * mode. Every other source gets its limit in high current mode with the
+ * override, as smblib_set_icl_current() of the downstream driver does for
+ * a micro-USB port.
+ */
 static void smb_set_limit_for_source(struct smb_chip *chip, int charger_type)
 {
-	unsigned int current_ua;
+	unsigned int current_ua, result;
+	int rc;
 
 	switch (charger_type) {
 	case POWER_SUPPLY_USB_TYPE_CDP:
@@ -601,14 +610,54 @@ static void smb_set_limit_for_source(struct smb_chip *chip, int charger_type)
 		break;
 	case POWER_SUPPLY_USB_TYPE_DCP:
 		current_ua = chip->batt_info->constant_charge_current_max_ua;
+		/* Unknown sources with floating data lines get 1 A */
+		rc = regmap_read(chip->regmap,
+				 chip->base + APSD_RESULT_STATUS, &result);
+		if (rc < 0 || (result & FLOAT_CHARGER_BIT))
+			current_ua = min(current_ua, FLOAT_CURRENT_UA);
 		break;
 	case POWER_SUPPLY_USB_TYPE_SDP:
 	default:
-		current_ua = SDP_CURRENT_UA;
-		break;
+		rc = regmap_update_bits(chip->regmap,
+					chip->base + USBIN_ICL_OPTIONS,
+					CFG_USB3P0_SEL_BIT | USB51_MODE_BIT |
+					USBIN_MODE_CHG_BIT, USB51_MODE_BIT);
+		if (rc < 0)
+			goto err;
+
+		rc = regmap_update_bits(chip->regmap,
+					chip->base + USBIN_LOAD_CFG,
+					ICL_OVERRIDE_AFTER_APSD_BIT, 0);
+		if (rc < 0)
+			goto err;
+
+		return;
 	}
 
-	smb_set_current_limit(chip, current_ua);
+	/* USB 2.0 100 mA in case the hardware falls back to USB mode */
+	rc = regmap_update_bits(chip->regmap, chip->base + USBIN_ICL_OPTIONS,
+				CFG_USB3P0_SEL_BIT | USB51_MODE_BIT, 0);
+	if (rc < 0)
+		goto err;
+
+	rc = smb_set_current_limit(chip, current_ua);
+	if (rc < 0)
+		goto err;
+
+	rc = regmap_update_bits(chip->regmap, chip->base + USBIN_ICL_OPTIONS,
+				USBIN_MODE_CHG_BIT, USBIN_MODE_CHG_BIT);
+	if (rc < 0)
+		goto err;
+
+	rc = regmap_update_bits(chip->regmap, chip->base + USBIN_LOAD_CFG,
+				ICL_OVERRIDE_AFTER_APSD_BIT,
+				ICL_OVERRIDE_AFTER_APSD_BIT);
+	if (rc < 0)
+		goto err;
+
+	return;
+err:
+	dev_err(chip->dev, "Couldn't set the input current limit: %d\n", rc);
 }
 
 static void smb_status_change_work(struct work_struct *work)

@@ -2016,6 +2016,13 @@ static int q6afe_probe(struct apr_device *adev)
 	struct q6afe *afe;
 	struct device *dev = &adev->dev;
 
+	/*
+	 * The AFE service shows up as soon as the audio PD announces it, but
+	 * it rejects commands until the DSP reports all its services up.
+	 */
+	if (!q6core_is_adsp_ready())
+		return dev_err_probe(dev, -EPROBE_DEFER, "ADSP not ready\n");
+
 	afe = devm_kzalloc(dev, sizeof(*afe), GFP_KERNEL);
 	if (!afe)
 		return -ENOMEM;

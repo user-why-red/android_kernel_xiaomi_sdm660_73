@@ -478,7 +478,7 @@ static int pattern_trig_activate(struct led_classdev *led_cdev)
 
 	data->type = PATTERN_TYPE_SW;
 	data->is_indefinite = true;
-	data->last_repeat = -1;
+	data->last_repeat = data->repeat = -1;
 	mutex_init(&data->lock);
 	data->led_cdev = led_cdev;
 	led_set_trigger_data(led_cdev, data);

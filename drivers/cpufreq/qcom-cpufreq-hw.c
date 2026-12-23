@@ -126,6 +126,7 @@
  * @reg_droop_sync_delay:   PLL signal timing control for Droop
  * @reg_pll_override:       PLL Droop Override en/disable control
  * @reg_cycle_counter:      OSM CPU cycle counter
+ * @cc_zero_behav_val:      Power collapse index override, or zero for none
  *
  * This structure holds the register offsets that are used to set-up
  * the Operating State Manager (OSM) parameters, when it is not (or
@@ -167,6 +168,7 @@ struct qcom_cpufreq_soc_setup_data {
 	u16 reg_droop_sync_delay;
 	u16 reg_pll_override;
 	u16 reg_cycle_counter;
+	u32 cc_zero_behav_val;
 };
 
 /**
@@ -1351,6 +1353,8 @@ static const struct qcom_cpufreq_soc_data msm8998_soc_data = {
 		.reg_droop_sync_delay = 0xbc,
 		.reg_pll_override = 0xc0,
 		.reg_cycle_counter = 0xf00,
+		/* Index 0, override enabled */
+		.cc_zero_behav_val = BIT(0),
 	},
 	.acd_data = {
 		.acd_ctrl_reg = 0x4,
@@ -1543,8 +1547,9 @@ static int qcom_cpufreq_hw_osm_setup(struct device *cpu_dev,
 	val |= FIELD_PREP(HYSTERESIS_DN_MASK, HYSTERESIS_CC_NS);
 	writel(val, drv_data->base + setup_regs->reg_spm_cc_hyst);
 
-	/* Set the frequency index 0 and override for cluster power collapse */
-	writel(BIT(0), drv_data->base + setup_regs->reg_cc_zero_behav);
+	/* Frequency index override for cluster power collapse, if any */
+	writel(setup_regs->cc_zero_behav_val,
+	       drv_data->base + setup_regs->reg_cc_zero_behav);
 
 	/* Treat cores in retention as active */
 	writel(0, drv_data->base + setup_regs->reg_spm_core_ret_map);

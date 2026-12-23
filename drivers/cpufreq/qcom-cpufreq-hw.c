@@ -20,6 +20,7 @@
 #include <linux/io.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/nvmem-consumer.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
@@ -1758,6 +1759,61 @@ static const struct clk_ops qcom_cpufreq_hw_clk_ops = {
 	.determine_rate = qcom_cpufreq_hw_determine_rate,
 };
 
+static void qcom_cpufreq_hw_put_supported_hw(void *data)
+{
+	int *tokens = data;
+	unsigned int cpu;
+
+	for_each_possible_cpu(cpu)
+		if (tokens[cpu] > 0)
+			dev_pm_opp_put_supported_hw(tokens[cpu]);
+}
+
+/*
+ * On the SoCs where the OSM gets programmed by this driver, the OPP table
+ * may hold the frequencies of all the speed bins: keep the ones of the
+ * speed bin that is fused in the chip, if the "speed_bin" cell is there.
+ */
+static int qcom_cpufreq_hw_set_speed_bin(struct device *dev)
+{
+	unsigned int cpu;
+	u32 speed_bin, hw;
+	int *tokens, ret;
+
+	ret = nvmem_cell_read_variable_le_u32(dev, "speed_bin", &speed_bin);
+	if (ret == -ENOENT)
+		return 0;
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to read speed bin\n");
+
+	if (speed_bin >= 32)
+		return dev_err_probe(dev, -EINVAL, "Bad speed bin %u\n", speed_bin);
+
+	tokens = devm_kcalloc(dev, nr_cpu_ids, sizeof(*tokens), GFP_KERNEL);
+	if (!tokens)
+		return -ENOMEM;
+
+	hw = BIT(speed_bin);
+	for_each_present_cpu(cpu) {
+		struct device *cpu_dev = get_cpu_device(cpu);
+
+		if (!cpu_dev)
+			continue;
+
+		ret = dev_pm_opp_set_supported_hw(cpu_dev, &hw, 1);
+		if (ret < 0) {
+			qcom_cpufreq_hw_put_supported_hw(tokens);
+			return dev_err_probe(dev, ret, "Failed to set supported hw\n");
+		}
+		tokens[cpu] = ret;
+	}
+
+	dev_info(dev, "Speed bin %u\n", speed_bin);
+
+	return devm_add_action_or_reset(dev, qcom_cpufreq_hw_put_supported_hw,
+					tokens);
+}
+
 static int qcom_cpufreq_hw_driver_probe(struct platform_device *pdev)
 {
 	const struct qcom_cpufreq_soc_data *soc_data;
@@ -1791,20 +1847,22 @@ static int qcom_cpufreq_hw_driver_probe(struct platform_device *pdev)
 		 * the params from...
 		 */
 		pd_node = of_parse_phandle(cpu_dev->of_node, "power-domains", 0);
-		if (!pd_node) {
-			ret = PTR_ERR(pd_node);
-			dev_err(cpu_dev, "power domain not found: %d\n", ret);
-			return ret;
-		}
+		if (!pd_node)
+			return dev_err_probe(dev, -ENODEV, "CPU power domain not found\n");
 
 		/*
 		 * If the power domain device is not registered yet, then
 		 * defer probing this driver until that is available.
 		 */
 		pd_dev = of_find_device_by_node(pd_node);
+		of_node_put(pd_node);
 		if (!pd_dev || !pd_dev->dev.driver ||
 		    !device_is_bound(&pd_dev->dev))
 			return -EPROBE_DEFER;
+
+		ret = qcom_cpufreq_hw_set_speed_bin(dev);
+		if (ret)
+			return ret;
 	}
 
 	clk = clk_get(dev, "xo");

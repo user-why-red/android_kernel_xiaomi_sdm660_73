@@ -291,6 +291,11 @@ int cpr_calculate_scaling(struct device *dev,
 	freq_diff = div_u64(freq_diff, 1000000); /* Convert to MHz */
 	scaling = 1000 * quot_diff;
 	do_div(scaling, freq_diff);
+
+	/* A zero limit means that the scaling is not capped */
+	if (!fdata->max_quot_scale)
+		return scaling;
+
 	return min(scaling, fdata->max_quot_scale);
 }
 EXPORT_SYMBOL_GPL(cpr_calculate_scaling);
@@ -327,10 +332,13 @@ int cpr_interpolate(const struct corner *corner, int step_volt,
 	 * max_volt_scale has units of uV/MHz while freq values
 	 * have units of Hz.  Divide by 1000000 to convert to.
 	 */
-	temp_limit = f_diff * fdata->max_volt_scale;
-	do_div(temp_limit, 1000000);
+	if (fdata->max_volt_scale) {
+		temp_limit = f_diff * fdata->max_volt_scale;
+		do_div(temp_limit, 1000000);
+		temp = min(temp, temp_limit);
+	}
 
-	uV = uV_high - min(temp, temp_limit);
+	uV = uV_high - temp;
 	return roundup(uV, step_volt);
 }
 EXPORT_SYMBOL_GPL(cpr_interpolate);

@@ -2535,6 +2535,18 @@ config SND_SOC_WCD939X_SDW
 	  The WCD9390/9395 is a audio codec IC Integrated in
 	  Qualcomm SoCs like SM8650.
 
+config SND_SOC_WCN3990_SLIM
+	tristate "WCN3990 Bluetooth SCO audio over SLIMbus"
+	depends on SLIMBUS
+	help
+	  Enable support for the Bluetooth SCO audio of the Qualcomm
+	  WCN3990, which it carries to the ADSP on SLIMbus on SoCs like
+	  SDM660. It lets a sound card run Bluetooth calls in the ADSP
+	  instead of over the HCI transport.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called snd-soc-wcn3990-slim.
+
 config SND_SOC_WM0010
 	tristate
 	depends on SPI_MASTER

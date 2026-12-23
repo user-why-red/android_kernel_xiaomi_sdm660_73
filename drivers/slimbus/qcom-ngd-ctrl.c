@@ -1548,8 +1548,13 @@ static int of_qcom_slim_ngd_register(struct device *parent,
 			kfree(ngd);
 			return ret;
 		}
-		ngd->base = ctrl->base + ngd->id * data->offset +
-					(ngd->id - 1) * data->size;
+		/*
+		 * NGDs are numbered across controllers, two to each: odd
+		 * numbers are the first NGD of a controller, even ones the
+		 * second, and id >> 1 is the controller's hardware instance.
+		 */
+		ngd->base = ctrl->base + data->offset +
+			    ((ngd->id - 1) % 2) * data->size;
 
 		return 0;
 	}

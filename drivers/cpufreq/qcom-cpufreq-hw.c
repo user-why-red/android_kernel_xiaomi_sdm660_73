@@ -804,11 +804,15 @@ static int qcom_cpufreq_hw_acd_init(struct device *cpu_dev,
 
 	snprintf(acd_resname, sizeof(acd_resname), "osm-acd%d", index);
 
-	acd_base = devm_platform_ioremap_resource_byname(pdev, acd_resname);
-	if (IS_ERR(acd_base)) {
-		dev_vdbg(cpu_dev, "Skipping ACD initialization.\n");
+	/* Not every SoC has ACD */
+	if (!platform_get_resource_byname(pdev, IORESOURCE_MEM, acd_resname)) {
+		dev_dbg(cpu_dev, "No ACD, skipping its initialization\n");
 		return 0;
 	}
+
+	acd_base = devm_platform_ioremap_resource_byname(pdev, acd_resname);
+	if (IS_ERR(acd_base))
+		return PTR_ERR(acd_base);
 
 	writel(aregs->tl_delay_val, acd_base + aregs->tl_delay_reg);
 	writel(aregs->acd_ctrl_val, acd_base + aregs->acd_ctrl_reg);

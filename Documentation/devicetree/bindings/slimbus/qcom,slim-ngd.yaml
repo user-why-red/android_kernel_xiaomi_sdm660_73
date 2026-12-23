@@ -18,9 +18,13 @@ description:
 
 properties:
   compatible:
-    enum:
-      - qcom,slim-ngd-v1.5.0        # for MSM8996
-      - qcom,slim-ngd-v2.1.0        # for SDM845
+    oneOf:
+      - enum:
+          - qcom,slim-ngd-v1.5.0        # for MSM8996
+          - qcom,slim-ngd-v2.1.0        # for SDM845
+      - items:
+          - const: qcom,sdm660-slim-ngd
+          - const: qcom,slim-ngd-v1.5.0
 
   reg:
     maxItems: 1
@@ -55,6 +59,10 @@ patternProperties:
     properties:
       reg:
         maxItems: 1
+        description:
+          NGD number, counted across the SoC's SLIMbus controllers with
+          two NGDs to each, from 1. Odd numbers are the first NGD of a
+          controller, and the second controller's first NGD is 3.
 
     unevaluatedProperties: false
 

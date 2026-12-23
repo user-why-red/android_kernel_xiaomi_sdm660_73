@@ -3,6 +3,7 @@
 
 #include <dt-bindings/sound/qcom,q6afe.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <sound/soc.h>
 #include <sound/soc-dapm.h>
@@ -26,6 +27,50 @@ struct sm8250_snd_data {
 	bool usb_offload_jack_setup;
 	struct snd_soc_jack dp_jack;
 	bool jack_setup;
+	unsigned int sco_rate;
+};
+
+/*
+ * Bluetooth SCO runs at 8 kHz, or 16 kHz for wideband speech, whatever
+ * the rate of the stream the ADSP mixes into it: the audio HAL sets it
+ * for each call.
+ */
+static const char * const sm8250_sco_rate_texts[] = { "8000", "16000" };
+static const unsigned int sm8250_sco_rates[] = { 8000, 16000 };
+static SOC_ENUM_SINGLE_EXT_DECL(sm8250_sco_rate_enum, sm8250_sco_rate_texts);
+
+static int sm8250_sco_rate_get(struct snd_kcontrol *kcontrol,
+			       struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
+	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(card);
+
+	ucontrol->value.enumerated.item[0] = data->sco_rate == 16000;
+	return 0;
+}
+
+static int sm8250_sco_rate_put(struct snd_kcontrol *kcontrol,
+			       struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
+	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(card);
+	unsigned int item = ucontrol->value.enumerated.item[0];
+	unsigned int rate;
+
+	if (item >= ARRAY_SIZE(sm8250_sco_rates))
+		return -EINVAL;
+
+	rate = sm8250_sco_rates[item];
+	if (rate == data->sco_rate)
+		return 0;
+
+	data->sco_rate = rate;
+	return 1;
+}
+
+static const struct snd_kcontrol_new sm8250_sco_controls[] = {
+	SOC_ENUM_EXT("BT SCO Sample Rate", sm8250_sco_rate_enum,
+		     sm8250_sco_rate_get, sm8250_sco_rate_put),
 };
 
 static int sm8250_snd_init(struct snd_soc_pcm_runtime *rtd)
@@ -63,6 +108,20 @@ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
 	struct snd_interval *channels = hw_param_interval(params,
 					SNDRV_PCM_HW_PARAM_CHANNELS);
 	struct snd_mask *fmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+
+	switch (cpu_dai->id) {
+	case SLIMBUS_7_RX:
+	case SLIMBUS_7_TX:
+		/* Bluetooth SCO */
+		rate->min = rate->max = data->sco_rate;
+		channels->min = channels->max = 1;
+		snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
+		return 0;
+	default:
+		break;
+	}
 
 	rate->min = rate->max = 48000;
 	channels->min = channels->max = 2;
@@ -135,6 +194,51 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
 	return qcom_snd_sdw_startup(substream);
 }
 
+/* Run the AFE end of a SLIMbus stream on the codec's data channels. */
+static int sm8250_snd_hw_params(struct snd_pcm_substream *substream,
+				struct snd_pcm_hw_params *params)
+{
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+	unsigned int rx_ch[AFE_PORT_MAX_AUDIO_CHAN_CNT];
+	unsigned int tx_ch[AFE_PORT_MAX_AUDIO_CHAN_CNT];
+	unsigned int rx_num = 0, tx_num = 0;
+	struct snd_soc_dai *codec_dai;
+	int ret, i;
+
+	switch (cpu_dai->id) {
+	case SLIMBUS_0_RX ... SLIMBUS_6_TX:
+	case SLIMBUS_7_RX ... SLIMBUS_8_TX:
+		break;
+	default:
+		return 0;
+	}
+
+	for_each_rtd_codec_dais(rtd, i, codec_dai) {
+		ret = snd_soc_dai_get_channel_map(codec_dai, &tx_num, tx_ch,
+						  &rx_num, rx_ch);
+		if (ret == -ENOTSUPP)
+			continue;
+		if (ret) {
+			dev_err(rtd->dev, "failed to get codec channels: %d\n", ret);
+			return ret;
+		}
+
+		if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+			ret = snd_soc_dai_set_channel_map(cpu_dai, 0, NULL,
+							  rx_num, rx_ch);
+		else
+			ret = snd_soc_dai_set_channel_map(cpu_dai, tx_num, tx_ch,
+							  0, NULL);
+		if (ret && ret != -ENOTSUPP) {
+			dev_err(rtd->dev, "failed to set AFE channels: %d\n", ret);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
 static int sm8250_snd_prepare(struct snd_pcm_substream *substream)
 {
 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
@@ -156,6 +260,7 @@ static int sm8250_snd_hw_free(struct snd_pcm_substream *substream)
 static const struct snd_soc_ops sm8250_be_ops = {
 	.startup = sm8250_snd_startup,
 	.shutdown = qcom_snd_sdw_shutdown,
+	.hw_params = sm8250_snd_hw_params,
 	.hw_free = sm8250_snd_hw_free,
 	.prepare = sm8250_snd_prepare,
 };
@@ -200,6 +305,12 @@ static int sm8250_platform_probe(struct platform_device *pdev)
 		return ret;
 
 	card->driver_name = of_device_get_match_data(dev);
+	data->sco_rate = 8000;
+	/* SDM660 family: SLIMBUS_7 carries the WCN3990 Bluetooth SCO */
+	if (of_device_is_compatible(dev->of_node, "qcom,sdm660-sndcard")) {
+		card->controls = sm8250_sco_controls;
+		card->num_controls = ARRAY_SIZE(sm8250_sco_controls);
+	}
 	sm8250_add_be_ops(card);
 	return devm_snd_soc_register_card(dev, card);
 }

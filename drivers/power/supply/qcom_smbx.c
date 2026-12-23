@@ -15,6 +15,7 @@
 #include <linux/kernel.h>
 #include <linux/minmax.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/pm_wakeirq.h>
 #include <linux/of.h>
@@ -109,6 +110,9 @@
 #define ENABLE_OTG_IN_DEBUG_MODE_BIT			BIT(2)
 #define OTG_EN_SRC_CFG_BIT				BIT(1)
 #define CONCURRENT_MODE_CFG_BIT				BIT(0)
+
+#define RID_CC_CONTROL_7_0				0x108
+#define EN_MICRO_USB_MODE_BIT				BIT(5)
 
 #define OTG_ENG_OTG_CFG					0x1C0
 #define ENG_BUCKBOOST_HALT1_8_MODE_BIT			BIT(0)
@@ -382,9 +386,13 @@ struct smb_init_register {
  * @regmap:		Register map
  * @batt_info:		Battery data from DT
  * @initial_charge_enable: Charging enable state before hardware setup
+ * @lock:		Serialises the plug and source detection handlers
  * @status_change_work: Worker to handle plug/unplug events
  * @cable_irq:		USB plugin IRQ
  * @wakeup_enabled:	If the cable IRQ will cause a wakeup
+ * @src_change_irq:	The usbin-src-change IRQ reports detection results
+ * @micro_usb:		The port is a micro-USB port
+ * @apsd_rerun_done:	Detection was run again for this insertion
  * @usb_in_i_chan:	USB_IN current measurement channel
  * @usb_in_v_chan:	USB_IN voltage measurement channel
  * @chg_psy:		Charger power supply instance
@@ -397,9 +405,13 @@ struct smb_chip {
 	struct power_supply_battery_info *batt_info;
 	u8 initial_charge_enable;
 
+	struct mutex lock;
 	struct delayed_work status_change_work;
 	int cable_irq;
 	bool wakeup_enabled;
+	bool src_change_irq;
+	bool micro_usb;
+	bool apsd_rerun_done;
 
 	struct iio_channel *usb_in_i_chan;
 	struct iio_channel *usb_in_v_chan;
@@ -579,9 +591,29 @@ static int smb_set_current_limit(struct smb_chip *chip, unsigned int val)
 			    val_raw);
 }
 
+static void smb_set_limit_for_source(struct smb_chip *chip, int charger_type)
+{
+	unsigned int current_ua;
+
+	switch (charger_type) {
+	case POWER_SUPPLY_USB_TYPE_CDP:
+		current_ua = CDP_CURRENT_UA;
+		break;
+	case POWER_SUPPLY_USB_TYPE_DCP:
+		current_ua = chip->batt_info->constant_charge_current_max_ua;
+		break;
+	case POWER_SUPPLY_USB_TYPE_SDP:
+	default:
+		current_ua = SDP_CURRENT_UA;
+		break;
+	}
+
+	smb_set_current_limit(chip, current_ua);
+}
+
 static void smb_status_change_work(struct work_struct *work)
 {
-	unsigned int charger_type, current_ua;
+	unsigned int charger_type;
 	int usb_online = 0;
 	int count, rc;
 	struct smb_chip *chip;
@@ -614,20 +646,7 @@ static void smb_status_change_work(struct work_struct *work)
 		return;
 	}
 
-	switch (charger_type) {
-	case POWER_SUPPLY_USB_TYPE_CDP:
-		current_ua = CDP_CURRENT_UA;
-		break;
-	case POWER_SUPPLY_USB_TYPE_DCP:
-		current_ua = chip->batt_info->constant_charge_current_max_ua;
-		break;
-	case POWER_SUPPLY_USB_TYPE_SDP:
-	default:
-		current_ua = SDP_CURRENT_UA;
-		break;
-	}
-
-	smb_set_current_limit(chip, current_ua);
+	smb_set_limit_for_source(chip, charger_type);
 	power_supply_changed(chip->chg_psy);
 }
 
@@ -820,11 +839,86 @@ static irqreturn_t smb_handle_batt_overvoltage(int irq, void *data)
 static irqreturn_t smb_handle_usb_plugin(int irq, void *data)
 {
 	struct smb_chip *chip = data;
+	unsigned int stat;
+	int rc;
 
 	power_supply_changed(chip->chg_psy);
 
-	schedule_delayed_work(&chip->status_change_work,
-			      msecs_to_jiffies(1500));
+	if (!chip->src_change_irq) {
+		schedule_delayed_work(&chip->status_change_work,
+				      msecs_to_jiffies(1500));
+		return IRQ_HANDLED;
+	}
+
+	rc = regmap_read(chip->regmap, chip->base + INT_RT_STS, &stat);
+	if (rc < 0) {
+		dev_err(chip->dev, "Couldn't read USB IRQ status: %d\n", rc);
+		return IRQ_HANDLED;
+	}
+
+	if (!(stat & USBIN_PLUGIN_RT_STS_BIT)) {
+		mutex_lock(&chip->lock);
+		chip->apsd_rerun_done = false;
+		mutex_unlock(&chip->lock);
+	}
+
+	return IRQ_HANDLED;
+}
+
+static irqreturn_t smb_handle_usb_source_change(int irq, void *data)
+{
+	struct smb_chip *chip = data;
+	unsigned int stat;
+	int charger_type;
+	int rc;
+
+	/* The result of the last detection stays latched after unplug */
+	rc = regmap_read(chip->regmap, chip->base + INT_RT_STS, &stat);
+	if (rc < 0) {
+		dev_err(chip->dev, "Couldn't read USB IRQ status: %d\n", rc);
+		return IRQ_HANDLED;
+	}
+
+	if (!(stat & USBIN_PLUGIN_RT_STS_BIT))
+		return IRQ_HANDLED;
+
+	rc = regmap_read(chip->regmap, chip->base + APSD_STATUS, &stat);
+	if (rc < 0) {
+		dev_err(chip->dev, "Couldn't read APSD status: %d\n", rc);
+		return IRQ_HANDLED;
+	}
+
+	if (!(stat & APSD_DTC_STATUS_DONE_BIT))
+		return IRQ_HANDLED;
+
+	mutex_lock(&chip->lock);
+
+	/*
+	 * When a micro-USB plug goes in slowly the data contacts can meet
+	 * after VBUS, and detection then misreads the source. Run it once
+	 * more for each insertion, as the downstream driver does; the
+	 * result of that run comes with the next interrupt.
+	 */
+	if (chip->micro_usb && !chip->apsd_rerun_done) {
+		chip->apsd_rerun_done = true;
+		rc = regmap_update_bits(chip->regmap, chip->base + CMD_APSD,
+					APSD_RERUN_BIT, APSD_RERUN_BIT);
+		if (rc >= 0) {
+			mutex_unlock(&chip->lock);
+			return IRQ_HANDLED;
+		}
+		dev_err(chip->dev, "Couldn't rerun APSD: %d\n", rc);
+	}
+
+	rc = smb_apsd_get_charger_type(chip, &charger_type);
+	if (rc < 0)
+		dev_err(chip->dev, "Couldn't read the charger type: %d\n", rc);
+	else if (charger_type != POWER_SUPPLY_USB_TYPE_UNKNOWN)
+		smb_set_limit_for_source(chip, charger_type);
+
+	mutex_unlock(&chip->lock);
+
+	power_supply_changed(chip->chg_psy);
 
 	return IRQ_HANDLED;
 }
@@ -1037,6 +1131,7 @@ static int smb_probe(struct platform_device *pdev)
 	struct power_supply_desc *desc;
 	struct smb_chip *chip;
 	unsigned int charge_enable;
+	unsigned int rid_cc;
 	unsigned int float_voltage_sel;
 	int float_voltage_uv;
 	int rc, irq;
@@ -1047,6 +1142,10 @@ static int smb_probe(struct platform_device *pdev)
 
 	chip->dev = &pdev->dev;
 	chip->name = pdev->name;
+
+	rc = devm_mutex_init(chip->dev, &chip->lock);
+	if (rc)
+		return rc;
 
 	chip->regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!chip->regmap)
@@ -1178,6 +1277,28 @@ skip_float_voltage:
 				     "Couldn't get irq chg-state-change\n");
 	}
 
+	irq = platform_get_irq_byname_optional(pdev, "usbin-src-change");
+	if (irq > 0) {
+		rc = regmap_read(chip->regmap, chip->base + RID_CC_CONTROL_7_0,
+				 &rid_cc);
+		if (rc < 0)
+			return dev_err_probe(chip->dev, rc,
+					     "Couldn't read the connector mode\n");
+		chip->micro_usb = rid_cc & EN_MICRO_USB_MODE_BIT;
+
+		rc = devm_request_threaded_irq(chip->dev, irq, NULL,
+					       smb_handle_usb_source_change,
+					       IRQF_ONESHOT, "usbin-src-change",
+					       chip);
+		if (rc < 0)
+			return dev_err_probe(chip->dev, rc,
+					     "Couldn't request irq usbin-src-change\n");
+		chip->src_change_irq = true;
+	} else if (irq != -ENXIO) {
+		return dev_err_probe(chip->dev, irq,
+				     "Couldn't get irq usbin-src-change\n");
+	}
+
 	devm_device_init_wakeup(chip->dev);
 
 	rc = devm_pm_set_wake_irq(chip->dev, chip->cable_irq);
@@ -1203,7 +1324,10 @@ skip_float_voltage:
 				     "Couldn't write fast charge current cfg");
 
 	/* Initialise charger state */
-	schedule_delayed_work(&chip->status_change_work, 0);
+	if (chip->src_change_irq)
+		smb_handle_usb_source_change(0, chip);
+	else
+		schedule_delayed_work(&chip->status_change_work, 0);
 
 	return 0;
 }

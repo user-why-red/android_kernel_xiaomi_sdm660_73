@@ -41,6 +41,7 @@ struct fuse_corner {
 	int min_uV;
 	int max_uV;
 	int uV;
+	int open_loop_uV;
 	int quot;
 	int step_quot;
 	const struct reg_sequence *accs;

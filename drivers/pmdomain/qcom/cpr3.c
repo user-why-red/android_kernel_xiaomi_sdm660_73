@@ -1089,9 +1089,15 @@ static int cpr_fuse_corner_init(struct cpr_thread *thread)
 		 */
 		fuse->quot += cpr3_adjust_quot(factor, fdata->volt_cloop_adjust);
 
-		/* CPRh: no regulator access... */
-		if (drv->desc->cpr_type == CTRL_TYPE_CPRH)
+		/*
+		 * CPRh: no regulator access. The fused open-loop voltage is
+		 * interpolated as it is and every corner gets clamped to its
+		 * own floor and ceiling later on.
+		 */
+		if (drv->desc->cpr_type == CTRL_TYPE_CPRH) {
+			fuse->uV = fuse->open_loop_uV;
 			goto skip_pvs_restrict;
+		}
 
 		/* Re-check if corner voltage range is supported by regulator */
 		ret = cpr_check_vreg_constraints(drv->dev, drv->vreg, fuse);
@@ -1107,7 +1113,8 @@ skip_pvs_restrict:
 			fuse->ring_osc_idx, fuse->quot);
 
 		/* Check if constraints are valid */
-		if (fuse->uV < fuse->min_uV || fuse->uV > fuse->max_uV) {
+		if (fuse->uV < drv->desc->cpr_base_voltage ||
+		    fuse->uV > drv->desc->cpr_max_voltage) {
 			dev_err(drv->dev, "fuse corner %d: Bad voltage range.\n", i);
 			return -EINVAL;
 		}
@@ -1375,6 +1382,7 @@ static int cpr3_corner_init(struct cpr_thread *thread)
 		dev_dbg(drv->dev, "Voltage fine-tuning to %d for post-vadj=%d\n",
 			corner->uV, cdata[i].oloop_vadj);
 
+		corner->uV = roundup(corner->uV, drv->vreg_step);
 		corner->max_uV = fuse->max_uV;
 		corner->min_uV = fuse->min_uV;
 		corner->uV = clamp(corner->uV, corner->min_uV, corner->max_uV);

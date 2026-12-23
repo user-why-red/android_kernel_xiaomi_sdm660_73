@@ -1149,41 +1149,38 @@ static void cpr3_restrict_corner(struct corner *corner, int threshold,
 }
 
 /*
- * cprh_corner_adjust_opps() - Set voltage on each CPU OPP table entry
+ * cprh_export_corners() - Hand the voltage of each CPU frequency to the consumer
  *
  * On CPR-Hardened, the voltage level is controlled internally through
- * the OSM hardware: in order to initialize the latter, we have to
- * communicate the voltage to its driver, so that it will be able to
- * write the right parameters (as they have to be set both on the CPRh
- * and on the OSM) on it.
+ * the OSM hardware: in order to initialize the latter, its driver needs
+ * the voltages of every frequency, as they have to be set both on the
+ * CPRh and on the OSM. The consumer owns the OPP table of the CPU, so
+ * pass them through the external data instead of changing that table.
  * This function is called only for CPRh.
  *
  * Return: Zero for success, negative number for error.
  */
-static int cprh_corner_adjust_opps(struct cpr_thread *thread)
+static int cprh_export_corners(struct cpr_thread *thread)
 {
-	struct corner *corner = thread->corners;
-	struct cpr_drv *drv = thread->drv;
-	int i, ret;
+	struct cpr_ext_corner *ext;
+	int i;
+
+	ext = devm_kcalloc(thread->drv->dev, thread->num_corners,
+			   sizeof(*ext), GFP_KERNEL);
+	if (!ext)
+		return -ENOMEM;
 
 	for (i = 0; i < thread->num_corners; i++) {
-		ret = dev_pm_opp_adjust_voltage(thread->attached_cpu_dev,
-						corner[i].freq,
-						corner[i].uV,
-						corner[i].min_uV,
-						corner[i].max_uV);
-		if (ret)
-			break;
-
-		dev_dbg(drv->dev, "OPP voltage adjusted for %llu Hz, %d uV\n",
-			corner[i].freq, corner[i].uV);
+		ext[i].freq = thread->corners[i].freq;
+		ext[i].uV = thread->corners[i].uV;
+		ext[i].min_uV = thread->corners[i].min_uV;
+		ext[i].max_uV = thread->corners[i].max_uV;
 	}
 
-	/* If we couldn't adjust voltage for all corners, something went wrong */
-	if (i < thread->num_corners)
-		return -EINVAL;
+	thread->ext_data.corners = ext;
+	thread->ext_data.num_corners = thread->num_corners;
 
-	return ret;
+	return 0;
 }
 
 /**
@@ -1489,12 +1486,10 @@ static int cpr3_corner_init(struct cpr_thread *thread)
 	if (desc->cpr_type != CTRL_TYPE_CPRH)
 		return 0;
 
-	/* If the OPPs can't be adjusted, programming the CPRh is useless */
-	ret = cprh_corner_adjust_opps(thread);
-	if (ret) {
-		dev_err(drv->dev, "Cannot adjust CPU OPP voltages: %d\n", ret);
+	/* Without the voltages, the OSM cannot be programmed */
+	ret = cprh_export_corners(thread);
+	if (ret)
 		return ret;
-	}
 
 	total_corners = thread->num_corners;
 	extra_corners = drv->extra_corners;
@@ -2243,7 +2238,6 @@ static int cpr_pd_attach_dev(struct generic_pm_domain *domain,
 	struct cpr_thread *thread = container_of(domain, struct cpr_thread, pd);
 	struct cpr_drv *drv = thread->drv;
 	const struct acc_desc *acc_desc = drv->acc_desc;
-	bool cprh_opp_remove_table = false;
 	int ret = 0;
 
 	guard(mutex)(&drv->lock);
@@ -2288,6 +2282,8 @@ static int cpr_pd_attach_dev(struct generic_pm_domain *domain,
 	 */
 	thread->ext_data.apm_threshold_uV = -1;
 	thread->ext_data.mem_acc_threshold_uV = -1;
+	thread->ext_data.corners = NULL;
+	thread->ext_data.num_corners = 0;
 	dev_set_drvdata(thread->attached_cpu_dev, &thread->ext_data);
 
 	dev_dbg(drv->dev, "using cpu clk from: %s\n",
@@ -2317,30 +2313,9 @@ static int cpr_pd_attach_dev(struct generic_pm_domain *domain,
 	if (!thread->corners)
 		return -ENOMEM;
 
-	/*
-	 * If we are on CPR-Hardened we have to make sure that the attached
-	 * device has a OPP table installed, as we're going to modify it here
-	 * with our calculations based on qfprom values.
-	 */
-	if (drv->desc->cpr_type == CTRL_TYPE_CPRH) {
-		ret = dev_pm_opp_of_add_table(dev);
-		if (ret && ret != -EEXIST) {
-			dev_err(drv->dev, "Cannot add table: %d\n", ret);
-			return ret;
-		}
-		cprh_opp_remove_table = true;
-	}
-
 	ret = cpr3_corner_init(thread);
 	if (ret) {
-		/*
-		 * If we are on CPRh and we reached an error condition, we installed
-		 * the OPP table but we haven't done any setup on it, nor we ever will.
-		 * In order to leave a clean state, remove the table.
-		 */
-		if (cprh_opp_remove_table)
-			dev_pm_opp_of_remove_table(thread->attached_cpu_dev);
-
+		thread->attached_cpu_dev = NULL;
 		return dev_err_probe(dev, ret, "Couldn't initialize corners\n");
 	}
 

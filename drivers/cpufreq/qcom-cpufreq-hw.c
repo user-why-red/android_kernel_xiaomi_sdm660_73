@@ -507,10 +507,13 @@ static int qcom_cpufreq_gen_params(struct device *cpu_dev,
 				   int *apm_vc, int *acc_vc, int cpu_count,
 				   u8 *num_entries)
 {
+	/*
+	 * No PD_FLAG_REQUIRED_OPP: the OSM and the CPRh switch the corners
+	 * in hardware, so the required OPPs are never set from here.
+	 */
 	struct dev_pm_domain_attach_data pd_data = {
 		.pd_names = cprh_genpd_names,
 		.num_pd_names = ARRAY_SIZE(cprh_genpd_names),
-		.pd_flags = PD_FLAG_REQUIRED_OPP,
 	};
 	struct dev_pm_domain_list *pd_list;
 	struct device *genpd_cpr_vdev;
@@ -536,20 +539,45 @@ static int qcom_cpufreq_gen_params(struct device *cpu_dev,
 	 * them through OPPs would be an API abuse.
 	 */
 	cpr_data = dev_get_drvdata(genpd_cpr_vdev);
-	if (!cpr_data)
+	if (!cpr_data || !cpr_data->num_corners)
 		return dev_err_probe(dev, -ENODATA, "Cannot get CPR data\n");
+
+	/*
+	 * The CPR attach callback calculated the voltage of each frequency:
+	 * install the OPP table of the CPU only now, after the attach, so
+	 * that the power domain could link the required OPPs to it, then
+	 * apply those voltages to it.
+	 */
+	ret = dev_pm_opp_of_add_table(cpu_dev);
+	if (ret)
+		return dev_err_probe(dev, ret, "Cannot add the CPU OPP table\n");
+
+	for (i = 0; i < cpr_data->num_corners; i++) {
+		const struct cpr_ext_corner *c = &cpr_data->corners[i];
+
+		ret = dev_pm_opp_adjust_voltage(cpu_dev, c->freq, c->uV,
+						c->min_uV, c->max_uV);
+		if (ret) {
+			dev_err_probe(dev, ret, "Cannot set the voltage of %llu Hz\n",
+				      c->freq);
+			goto err_remove_table;
+		}
+	}
 
 	/* Get the count of available OPPs coming from the power domain */
 	gpd_opp_cnt = dev_pm_opp_get_opp_count(cpu_dev);
 	if (gpd_opp_cnt < 2) {
 		ret = gpd_opp_cnt > 0 ? -EINVAL : gpd_opp_cnt;
-		return dev_err_probe(dev, ret, "Got invalid number of OPPs\n");
+		dev_err_probe(dev, ret, "Got invalid number of OPPs\n");
+		goto err_remove_table;
 	}
 
 	/* If we get no APM voltage, the system is going to be unstable */
 	apm_uV = cpr_data->apm_threshold_uV;
-	if (apm_uV <= 0)
-		return dev_err_probe(dev, -EINVAL, "Got invalid apm_uV value\n");
+	if (apm_uV <= 0) {
+		ret = dev_err_probe(dev, -EINVAL, "Got invalid apm_uV value\n");
+		goto err_remove_table;
+	}
 
 	/*
 	 * Set apm_vc to a less than zero value: this is used later in the
@@ -572,8 +600,10 @@ static int qcom_cpufreq_gen_params(struct device *cpu_dev,
 
 	*hw_tbl = devm_kmalloc_array(&pdev->dev, gpd_opp_cnt,
 				     sizeof(**hw_tbl), GFP_KERNEL);
-	if (!*hw_tbl)
-		return -ENOMEM;
+	if (!*hw_tbl) {
+		ret = -ENOMEM;
+		goto err_remove_table;
+	}
 
 	for (i = 0, rate = 1000; i <= gpd_opp_cnt ; rate++, i++) {
 		struct qcom_cpufreq_hw_params *entry = *hw_tbl + i;
@@ -593,13 +623,16 @@ static int qcom_cpufreq_gen_params(struct device *cpu_dev,
 
 		/* Get mandatory and optional properties from the OPP DT */
 		np = dev_pm_opp_get_of_node(genpd_opp);
-		if (!np)
-			return dev_err_probe(dev, -ENOENT, "Couldn't get OPP table");
+		if (!np) {
+			ret = dev_err_probe(dev, -ENOENT, "Couldn't get OPP node\n");
+			goto err_put_opp;
+		}
 
 		if (of_property_read_u32(np, "qcom,pll-override",
 					 &entry->override_val)) {
 			of_node_put(np);
-			return dev_err_probe(dev, -EINVAL, "Couldn't get qcom,pll-override\n");
+			ret = dev_err_probe(dev, -EINVAL, "Couldn't get qcom,pll-override\n");
+			goto err_put_opp;
 		}
 
 		if (of_property_read_u32(np, "qcom,spare-data",
@@ -623,7 +656,8 @@ static int qcom_cpufreq_gen_params(struct device *cpu_dev,
 		if (millivolts < 150 || millivolts > 1400) {
 			dev_err(&pdev->dev,
 				"Read invalid voltage: %u.\n", millivolts);
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_put_opp;
 		}
 
 		/* In the OSM firmware, "Virtual Corner" levels start from 0 */
@@ -679,11 +713,19 @@ static int qcom_cpufreq_gen_params(struct device *cpu_dev,
 	 * OPP table that we got from the genpd is malformed for some
 	 * reason: in this case, do not apply the table to the HW.
 	 */
-	if (i < gpd_opp_cnt)
-		return dev_err_probe(dev, -EINVAL, "Got bad OPP table from power domain.\n");
+	if (i < gpd_opp_cnt) {
+		ret = dev_err_probe(dev, -EINVAL, "Got bad OPP table from power domain.\n");
+		goto err_remove_table;
+	}
 
 	*num_entries = i;
 
+	return 0;
+
+err_put_opp:
+	dev_pm_opp_put(genpd_opp);
+err_remove_table:
+	dev_pm_opp_of_remove_table(cpu_dev);
 	return ret;
 }
 
@@ -873,7 +915,8 @@ static int qcom_cpufreq_hw_write_lut(struct device *cpu_dev,
 	/* If we get less than 2 entries, scaling doesn't make sense */
 	if (num_entries < 2) {
 		dev_err(&pdev->dev, "Not enough LUT entries found (%u)\n", num_entries);
-		return -EINVAL;
+		ret = -EINVAL;
+		goto out;
 	}
 
 	for (i = 0; i < LUT_MAX_ENTRIES; i++) {
@@ -927,7 +970,8 @@ static int qcom_cpufreq_hw_write_lut(struct device *cpu_dev,
 	/* Sanity check: we *must* have two mem-acc crossovers (four values) */
 	if (acc_idx < SEQ_MEM_ACC_MAX_LEVELS - 1) {
 		dev_err(&pdev->dev, "Only found %i / 4 mem-acc crossover values", acc_idx + 1);
-		return -EINVAL;
+		ret = -EINVAL;
+		goto out;
 	}
 
 	/*
@@ -938,7 +982,7 @@ static int qcom_cpufreq_hw_write_lut(struct device *cpu_dev,
 		sreg = SEQUENCER_REG(seq_addr, SEQ_MEM_ACC_CROSSOVER_VC);
 		ret = qcom_scm_io_writel(sreg, num_entries + 1);
 		if (ret)
-			return ret;
+			goto out;
 
 		/*
 		 * At the price of very-slightly higher power consumption,
@@ -964,7 +1008,7 @@ static int qcom_cpufreq_hw_write_lut(struct device *cpu_dev,
 	for (i = 0; i < SEQ_MEM_ACC_MAX_LEVELS; i++) {
 		ret = qcom_scm_io_writel(SEQ_MEMACC_REG(seq_addr, i), acc_val[i]);
 		if (ret)
-			return ret;
+			goto out;
 	}
 	dev_dbg(cpu_dev, "Wrote MEM-ACC Pairs: [%u-%u] [%u-%u]\n",
 		 acc_val[0], acc_val[1], acc_val[2], acc_val[3]);
@@ -977,7 +1021,7 @@ static int qcom_cpufreq_hw_write_lut(struct device *cpu_dev,
 	ret = qcom_scm_io_writel(SEQUENCER_REG(seq_addr, SEQ_MEM_ACC_LVAL), acc_lval);
 	if (ret) {
 		dev_dbg(cpu_dev, "Cannot send memacc l_val\n");
-		return ret;
+		goto out;
 	}
 	dev_dbg(cpu_dev, "MEM-ACC L-Val is %u\n", acc_lval);
 
@@ -996,32 +1040,32 @@ static int qcom_cpufreq_hw_write_lut(struct device *cpu_dev,
 	writel(num_entries, ddata->base + sregs->reg_seq1);
 	ret = qcom_scm_io_writel(SEQUENCER_REG(seq_addr, SEQ_APM_CROSSOVER_VC), num_entries);
 	if (ret)
-		return ret;
+		goto out;
 
 	ret = qcom_scm_io_writel(SEQUENCER_REG(seq_addr, SEQ_APM_THRESH_VC), apm_vc);
 	if (ret)
-		return ret;
+		goto out;
 
 	ret = qcom_scm_io_writel(SEQUENCER_REG(seq_addr, SEQ_APM_THRESH_PREVC), apm_vc - 1);
 	if (ret)
-		return ret;
+		goto out;
 
 	ret = qcom_scm_io_writel(SEQUENCER_REG(seq_addr, SEQ_APM_PARAM),
 				 (0x39 | apm_vc << 6));
 	if (ret)
-		return ret;
+		goto out;
 	dev_dbg(cpu_dev, "Wrote APM Pair: [%u-%u]\n", apm_vc - 1, apm_vc);
 
+	ret = 0;
+out:
 	/*
-	 * We succeeded! Dispose of the table that got allocated during
-	 * qcom_cpufreq_gen_params, as that contains parameters that are
-	 * relevant only to the context of OSM programming, which is done
-	 * only once.
+	 * The OPP table and the parameters were needed only for programming
+	 * the OSM, which is done only once: the LUT is read back later on.
 	 */
-	if (hw_tbl)
-		devm_kfree(&pdev->dev, hw_tbl);
+	dev_pm_opp_of_remove_table(cpu_dev);
+	devm_kfree(&pdev->dev, hw_tbl);
 
-	return 0;
+	return ret;
 }
 
 /**

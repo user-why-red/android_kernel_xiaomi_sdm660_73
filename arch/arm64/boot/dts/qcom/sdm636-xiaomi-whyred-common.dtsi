@@ -549,6 +549,32 @@
 			};
 		};
 	};
+
+	/*
+	 * Calibration EEPROMs of the camera modules; the makers of the parts
+	 * are not known. The front one is at 0x50 on OFilm modules and at
+	 * 0x51 on Sunny ones.
+	 */
+	eeprom@50 {
+		compatible = "atmel,24c64";
+		reg = <0x50>;
+		vcc-supply = <&vreg_l11a_1p8>;
+		read-only;
+	};
+
+	eeprom@51 {
+		compatible = "atmel,24c64";
+		reg = <0x51>;
+		vcc-supply = <&vreg_l11a_1p8>;
+		read-only;
+	};
+
+	eeprom@54 {
+		compatible = "atmel,24c64";
+		reg = <0x54>;
+		vcc-supply = <&vreg_l11a_1p8>;
+		read-only;
+	};
 };
 
 &ipa {

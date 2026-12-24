@@ -189,7 +189,7 @@ struct qcom_flash_led {
 	u32				current_in_use_ma;
 	u8				*chan_id;
 	u8				chan_count;
-	bool				enabled;
+	bool				sw_strobe;
 };
 
 static int set_flash_module_en(struct qcom_flash_led *led, bool en)
@@ -440,12 +440,7 @@ static int set_flash_strobe(struct qcom_flash_led *led, enum led_strobe strobe, 
 
 	/* Enable/disable flash channels */
 	chan_en = state ? chan_mask : 0;
-	rc = regmap_field_update_bits(flash_data->r_fields[REG_CHAN_EN], chan_mask, chan_en);
-	if (rc)
-		return rc;
-
-	led->enabled = state;
-	return 0;
+	return regmap_field_update_bits(flash_data->r_fields[REG_CHAN_EN], chan_mask, chan_en);
 }
 
 static inline struct qcom_flash_led *flcdev_to_qcom_fled(struct led_classdev_flash *flcdev)
@@ -478,6 +473,8 @@ static int qcom_flash_strobe_set(struct led_classdev_flash *fled_cdev, bool stat
 	if (rc)
 		return rc;
 
+	led->sw_strobe = false;
+
 	rc = update_allowed_flash_current(led, &led->flash_current_ma, state);
 	if (rc < 0)
 		return rc;
@@ -494,14 +491,55 @@ static int qcom_flash_strobe_set(struct led_classdev_flash *fled_cdev, bool stat
 	if (rc)
 		return rc;
 
-	return set_flash_strobe(led, SW_STROBE, state);
+	rc = set_flash_strobe(led, SW_STROBE, state);
+	if (rc)
+		return rc;
+
+	led->sw_strobe = state;
+	return 0;
+}
+
+static int qcom_flash_timer_expired(struct qcom_flash_led *led, bool *expired)
+{
+	struct qcom_flash_data *flash_data = led->flash_data;
+	u8 chan_id, chan_mask = 0;
+	u32 val;
+	int i, rc;
+
+	rc = regmap_field_read(flash_data->r_fields[REG_STATUS3], &val);
+	if (rc)
+		return rc;
+
+	for (i = 0; i < led->chan_count; i++) {
+		chan_id = led->chan_id[i];
+
+		if (flash_data->hw_type == QCOM_MVFLASH_3CH)
+			chan_mask |= BIT(chan_id);
+		else if (flash_data->hw_type == QCOM_MVFLASH_4CH)
+			chan_mask |= BIT(chan_id * 2);
+	}
+
+	*expired = val & chan_mask;
+	return 0;
 }
 
 static int qcom_flash_strobe_get(struct led_classdev_flash *fled_cdev, bool *state)
 {
 	struct qcom_flash_led *led = flcdev_to_qcom_fled(fled_cdev);
+	bool expired;
+	int rc;
 
-	*state = led->enabled;
+	if (!led->sw_strobe) {
+		*state = false;
+		return 0;
+	}
+
+	/* The safety timer ends the strobe but leaves the channels enabled */
+	rc = qcom_flash_timer_expired(led, &expired);
+	if (rc)
+		return rc;
+
+	*state = !expired;
 	return 0;
 }
 
@@ -509,9 +547,10 @@ static int qcom_flash_fault_get(struct led_classdev_flash *fled_cdev, u32 *fault
 {
 	struct qcom_flash_led *led = flcdev_to_qcom_fled(fled_cdev);
 	struct qcom_flash_data *flash_data = led->flash_data;
-	u8 shift, chan_id, chan_mask = 0;
+	u8 shift, chan_id;
 	u8 ot_mask = 0, oc_mask = 0, uv_mask = 0;
 	u32 val, fault_sts = 0;
+	bool expired;
 	int i, rc;
 
 	rc = regmap_field_read(flash_data->r_fields[REG_STATUS1], &val);
@@ -524,8 +563,6 @@ static int qcom_flash_fault_get(struct led_classdev_flash *fled_cdev, u32 *fault
 
 		if (val & BIT(shift))
 			fault_sts |= LED_FAULT_SHORT_CIRCUIT;
-
-		chan_mask |= BIT(chan_id);
 	}
 
 	rc = regmap_field_read(flash_data->r_fields[REG_STATUS2], &val);
@@ -560,22 +597,12 @@ static int qcom_flash_fault_get(struct led_classdev_flash *fled_cdev, u32 *fault
 	if (val & uv_mask)
 		fault_sts |= LED_FAULT_INPUT_VOLTAGE;
 
-	rc = regmap_field_read(flash_data->r_fields[REG_STATUS3], &val);
+	rc = qcom_flash_timer_expired(led, &expired);
 	if (rc)
 		return rc;
 
-	if (flash_data->hw_type == QCOM_MVFLASH_3CH) {
-		if (val & chan_mask)
-			fault_sts |= LED_FAULT_TIMEOUT;
-	} else if (flash_data->hw_type == QCOM_MVFLASH_4CH) {
-		for (i = 0; i < led->chan_count; i++) {
-			chan_id = led->chan_id[i];
-			shift = chan_id * 2;
-
-			if (val & BIT(shift))
-				fault_sts |= LED_FAULT_TIMEOUT;
-		}
-	}
+	if (expired)
+		fault_sts |= LED_FAULT_TIMEOUT;
 
 	*fault = fault_sts;
 	return 0;
@@ -593,6 +620,8 @@ static int qcom_flash_led_brightness_set(struct led_classdev *led_cdev,
 	rc = set_flash_strobe(led, SW_STROBE, false);
 	if (rc)
 		return rc;
+
+	led->sw_strobe = false;
 
 	rc = set_flash_module_en(led, false);
 	if (rc)
@@ -632,6 +661,8 @@ static int qcom_flash_external_strobe_set(struct v4l2_flash *v4l2_flash, bool en
 	struct led_classdev_flash *fled_cdev = v4l2_flash->fled_cdev;
 	struct qcom_flash_led *led = flcdev_to_qcom_fled(fled_cdev);
 	int rc;
+
+	led->sw_strobe = false;
 
 	rc = set_flash_module_en(led, enable);
 	if (rc)

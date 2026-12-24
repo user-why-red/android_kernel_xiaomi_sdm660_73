@@ -395,6 +395,8 @@
 	monitored-battery = <&battery>;
 	power-supplies = <&pm660_charger>;
 	qcom,recharge-voltage-microvolt = <4320000>;
+	qcom,recharge-voltage-cool-microvolt = <4050000>;
+	qcom,recharge-voltage-warm-microvolt = <4050000>;
 	qcom,sys-term-current-microamp = <300000>;
 
 	status = "okay";

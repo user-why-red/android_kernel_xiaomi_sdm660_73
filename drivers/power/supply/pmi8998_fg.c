@@ -17,6 +17,7 @@
 #include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/types.h>
+#include <linux/unaligned.h>
 #include <linux/workqueue.h>
 #include <soc/qcom/qcom-spmi-pmic.h>
 
@@ -33,6 +34,9 @@
 #define BATT_INFO_JEITA_HOT		0x165
 #define PARAM_ADDR_BATT_VOLTAGE		0x1a0
 #define PARAM_ADDR_BATT_CURRENT		0x1a2
+#define PARAM_ADDR_BATT_VOLTAGE_CP	0x1a6
+#define PARAM_ADDR_BATT_CURRENT_CP	0x1a8
+#define SHADOW_READ_TRIES		5
 
 /* MEMIF */
 #define MEM_INTF_CFG			0x450
@@ -252,6 +256,34 @@ static int pmi8998_fg_get_temperature(struct pmi8998_fg_chip *chip, int *val)
 	return 0;
 }
 
+/*
+ * Read a measurement together with its copy register and accept it only
+ * when the two agree, as the downstream driver does.
+ */
+static int pmi8998_fg_read_shadowed(struct pmi8998_fg_chip *chip, u16 addr,
+				    u16 cp_addr, u16 *val)
+{
+	u8 buf[2], buf_cp[2];
+	int tries, ret;
+
+	for (tries = 0; tries < SHADOW_READ_TRIES; tries++) {
+		ret = pmi8998_fg_read(chip, buf, addr, 2);
+		if (ret)
+			return ret;
+
+		ret = pmi8998_fg_read(chip, buf_cp, cp_addr, 2);
+		if (ret)
+			return ret;
+
+		if (!memcmp(buf, buf_cp, sizeof(buf))) {
+			*val = get_unaligned_le16(buf);
+			return 0;
+		}
+	}
+
+	return -EAGAIN;
+}
+
 /**
  * @brief pmi8998_fg_get_current() - Get current being drawn from battery
  *
@@ -261,19 +293,18 @@ static int pmi8998_fg_get_temperature(struct pmi8998_fg_chip *chip, int *val)
  */
 static int pmi8998_fg_get_current(struct pmi8998_fg_chip *chip, int *val)
 {
-	s16 temp;
-	u8 readval[2];
+	u16 temp;
 	int ret;
 
-	ret = pmi8998_fg_read(chip, readval, PARAM_ADDR_BATT_CURRENT, 2);
+	ret = pmi8998_fg_read_shadowed(chip, PARAM_ADDR_BATT_CURRENT,
+				       PARAM_ADDR_BATT_CURRENT_CP, &temp);
 	if (ret) {
 		dev_err(chip->dev, "Failed to read current: %d\n", ret);
 		return ret;
 	}
 
 	//handle rev 1 too
-	temp = (s16)(readval[1] << 8 | readval[0]);
-	*val = div_s64((s64)temp * 488281, 1000);
+	*val = div_s64((s64)(s16)temp * 488281, 1000);
 
 	/*
 	 * PSY API expects charging batteries to report a positive current, which is inverted
@@ -293,18 +324,17 @@ static int pmi8998_fg_get_current(struct pmi8998_fg_chip *chip, int *val)
  */
 static int pmi8998_fg_get_voltage(struct pmi8998_fg_chip *chip, int *val)
 {
-	int temp;
-	u8 readval[2];
+	u16 temp;
 	int ret;
 
-	ret = pmi8998_fg_read(chip, readval, PARAM_ADDR_BATT_VOLTAGE, 2);
+	ret = pmi8998_fg_read_shadowed(chip, PARAM_ADDR_BATT_VOLTAGE,
+				       PARAM_ADDR_BATT_VOLTAGE_CP, &temp);
 	if (ret) {
 		dev_err(chip->dev, "Failed to read voltage: %d\n", ret);
 		return ret;
 	}
 
 	//handle rev 1 too
-	temp = readval[1] << 8 | readval[0];
 	*val = div_u64((u64)temp * 122070, 1000);
 	return 0;
 }

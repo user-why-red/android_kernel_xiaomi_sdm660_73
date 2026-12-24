@@ -74,7 +74,7 @@
 	};
 
 	cpu0_opp_table: opp-table-cpu0 {
-		compatible = "operating-points-v2";
+		compatible = "operating-points-v2-qcom-osm";
 		opp-shared;
 
 		opp-300000000 {
@@ -152,7 +152,7 @@
 	};
 
 	cpu4_opp_table: opp-table-cpu4 {
-		compatible = "operating-points-v2";
+		compatible = "operating-points-v2-qcom-osm";
 		opp-shared;
 
 		opp-300000000 {

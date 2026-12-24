@@ -40,7 +40,8 @@ patternProperties:
         description: Node from which the requests are expected.
 
       qcom,vmid:
-        $ref: /schemas/types.yaml#/definitions/uint32
+        $ref: /schemas/types.yaml#/definitions/uint32-array
+        maxItems: 1
         description: |
           VMID of the remote processor. On platforms where the remote can
           only access memory assigned to it, the memory of each client in

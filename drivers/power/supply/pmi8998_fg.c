@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Copyright (c) 2020, The Linux Foundation. All rights reserved. */
 
+#include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
@@ -28,15 +29,30 @@
 #define PARAM_ADDR_BATT_CURRENT		0x1a2
 
 /* MEMIF */
+#define MEM_INTF_CFG			0x450
+#define MEM_ACCESS_REQ_BIT		BIT(7)
+#define IACS_SLCT_BIT			BIT(5)
+#define MEM_INTF_IMA_CTL		0x451
+#define MEM_ACS_BURST_BIT		BIT(7)
+#define IMA_WR_EN_BIT			BIT(6)
 #define MEM_INTF_IMA_CFG		0x452
+#define STATIC_CLK_EN_BIT		BIT(4)
+#define IACS_CLR_BIT			BIT(2)
 #define MEM_INTF_IMA_EXP_STS		0x455
+#define IMA_EXP_ERR_MASK		(BIT(0) | BIT(1) | BIT(3) | BIT(4) | \
+					 BIT(5) | BIT(7))
 #define MEM_INTF_IMA_HW_STS		0x456
 #define MEM_INTF_IMA_ERR_STS		0x45f
 #define MEM_INTF_ADDR_LSB		0x461
+#define MEM_INTF_ADDR_MSB		0x462
 #define MEM_INTF_RD_DATA0		0x467
 #define MEM_INTF_WR_DATA0		0x463
+#define MEM_INTF_WR_DATA3		0x466
+#define MEM_INTF_RD_DATA3		0x46a
 #define MEM_IF_DMA_STS			0x470
 #define MEM_IF_DMA_CTL			0x471
+
+#define IACS_CLEAR_TRIES		250
 
 #define BATT_TEMP_LSB_MASK		GENMASK(7, 0)
 #define BATT_TEMP_MSB_MASK		GENMASK(2, 0)
@@ -404,43 +420,88 @@ static const struct power_supply_desc batt_psy_desc = {
  * INIT FUNCTIONS
  * ******************/
 
+/*
+ * Recover the memory interface after an IMA exception or a stuck
+ * transaction. The sequence is the gen3 one of the downstream driver
+ * (fg_run_iacs_clear_sequence()): hold IACS_CLR with the static clock
+ * on, run dummy single reads of word 0 until the hardware status and
+ * the exceptions are clear, then release the interface.
+ */
 static int pmi8998_fg_iacs_clear_sequence(struct pmi8998_fg_chip *chip)
 {
-	u8 temp;
+	u8 hw_sts, exp_sts, val = 0;
+	int tries = IACS_CLEAR_TRIES;
 	int ret;
 
-	/* clear the error */
-	ret = pmi8998_fg_masked_write(chip, MEM_INTF_IMA_CFG, BIT(2), BIT(2));
-	if (ret) {
-		dev_err(chip->dev, "Failed to write IMA_CFG: %d\n", ret);
+	ret = pmi8998_fg_masked_write(chip, MEM_INTF_IMA_CFG,
+				      IACS_CLR_BIT | STATIC_CLK_EN_BIT,
+				      IACS_CLR_BIT | STATIC_CLK_EN_BIT);
+	if (ret)
 		return ret;
-	}
 
-	temp = 0x4;
-	ret = pmi8998_fg_write(chip, &temp, MEM_INTF_ADDR_LSB + 1, 1);
-	if (ret) {
-		dev_err(chip->dev, "Failed to write MEM_INTF_ADDR_MSB: %d\n", ret);
+	/* Single read transactions */
+	ret = pmi8998_fg_masked_write(chip, MEM_INTF_IMA_CTL,
+				      MEM_ACS_BURST_BIT | IMA_WR_EN_BIT, 0);
+	if (ret)
 		return ret;
-	}
 
-	temp = 0x0;
-	ret = pmi8998_fg_write(chip, &temp, MEM_INTF_WR_DATA0 + 3, 1);
-	if (ret) {
-		dev_err(chip->dev, "Failed to write WR_DATA3: %d\n", ret);
+	ret = pmi8998_fg_masked_write(chip, MEM_INTF_CFG,
+				      MEM_ACCESS_REQ_BIT | IACS_SLCT_BIT,
+				      MEM_ACCESS_REQ_BIT | IACS_SLCT_BIT);
+	if (ret)
 		return ret;
-	}
 
-	ret = pmi8998_fg_read(chip, &temp, MEM_INTF_RD_DATA0 + 3, 1);
-	if (ret) {
-		dev_err(chip->dev, "Failed to write RD_DATA3: %d\n", ret);
-		return ret;
-	}
+	/* Let the clock reach the fuel gauge */
+	usleep_range(35, 40);
 
-	ret = pmi8998_fg_masked_write(chip, MEM_INTF_IMA_CFG, BIT(2), 0);
-	if (ret) {
-		dev_err(chip->dev, "Failed to write IMA_CFG: %d\n", ret);
+	do {
+		/* The address MSB is always zero on gen3 */
+		ret = pmi8998_fg_write(chip, &val, MEM_INTF_ADDR_MSB, 1);
+		if (ret)
+			return ret;
+
+		ret = pmi8998_fg_write(chip, &val, MEM_INTF_WR_DATA3, 1);
+		if (ret)
+			return ret;
+
+		ret = pmi8998_fg_read(chip, &val, MEM_INTF_RD_DATA3, 1);
+		if (ret)
+			return ret;
+		val = 0;
+
+		usleep_range(35, 40);
+
+		ret = pmi8998_fg_read(chip, &hw_sts, MEM_INTF_IMA_HW_STS, 1);
+		if (ret)
+			return ret;
+
+		if (hw_sts)
+			continue;
+
+		ret = pmi8998_fg_read(chip, &exp_sts, MEM_INTF_IMA_EXP_STS, 1);
+		if (ret)
+			return ret;
+
+		if (!exp_sts)
+			break;
+	} while (--tries);
+
+	if (!tries)
+		dev_err(chip->dev, "IMA error not cleared, hw_sts=%#x\n", hw_sts);
+
+	ret = pmi8998_fg_masked_write(chip, MEM_INTF_IMA_CFG, IACS_CLR_BIT, 0);
+	if (ret)
 		return ret;
-	}
+
+	udelay(5);
+
+	ret = pmi8998_fg_masked_write(chip, MEM_INTF_CFG,
+				      MEM_ACCESS_REQ_BIT | IACS_SLCT_BIT, 0);
+	if (ret)
+		return ret;
+
+	/* Before the next transaction */
+	usleep_range(35, 40);
 
 	return 0;
 }
@@ -482,17 +543,14 @@ static int pmi8998_fg_clear_ima(struct pmi8998_fg_chip *chip, bool check_hw_sts)
 		}
 	}
 
-	if (exp_sts & (BIT(0) | BIT(1) | BIT(3) |
-		BIT(4) | BIT(5) | BIT(6) |
-		BIT(7))) {
+	if (exp_sts & IMA_EXP_ERR_MASK) {
 		dev_dbg(chip->dev, "IMA exception bit set, exp_sts=%x\n", exp_sts);
 		run_err_clr_seq = true;
 	}
 
 	if (run_err_clr_seq) {
 		ret = pmi8998_fg_iacs_clear_sequence(chip);
-		if (!ret)
-			return -EAGAIN;
+		return ret ? ret : -EAGAIN;
 	}
 
 	return 0;

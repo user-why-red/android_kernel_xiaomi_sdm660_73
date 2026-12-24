@@ -698,23 +698,17 @@
 &pm660l_flash {
 	status = "okay";
 
+	/*
+	 * The rear flash is two LEDs of the same colour on two channels,
+	 * which the vendor kernel always drives together.
+	 */
 	led-1 {
 		function = LED_FUNCTION_FLASH;
 		color = <LED_COLOR_ID_WHITE>;
 		function-enumerator = <0>;
-		led-sources = <1>;
-		led-max-microamp = <100000>;
-		flash-max-microamp = <1500000>;
-		flash-max-timeout-us = <1280000>;
-	};
-
-	led-2 {
-		function = LED_FUNCTION_FLASH;
-		color = <LED_COLOR_ID_WHITE>;
-		function-enumerator = <1>;
-		led-sources = <2>;
-		led-max-microamp = <100000>;
-		flash-max-microamp = <1500000>;
+		led-sources = <1>, <2>;
+		led-max-microamp = <200000>;
+		flash-max-microamp = <2000000>;
 		flash-max-timeout-us = <1280000>;
 	};
 };

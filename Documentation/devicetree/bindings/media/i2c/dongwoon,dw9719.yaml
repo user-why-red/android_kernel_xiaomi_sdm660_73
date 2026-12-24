@@ -18,6 +18,7 @@ description:
 properties:
   compatible:
     enum:
+      - dongwoon,dw9714v
       - dongwoon,dw9718s
       - dongwoon,dw9719
       - dongwoon,dw9761

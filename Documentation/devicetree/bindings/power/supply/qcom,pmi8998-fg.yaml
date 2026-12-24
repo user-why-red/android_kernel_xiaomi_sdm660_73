@@ -34,6 +34,19 @@ properties:
 
   power-supplies: true
 
+  qcom,recharge-voltage-microvolt:
+    description:
+      Battery voltage below which charging resumes after the battery was
+      charged full. Defaults to 4.25 V.
+    minimum: 2000000
+    maximum: 5984375
+
+  qcom,sys-term-current-microamp:
+    description:
+      Charge current at which the fuel gauge reports the battery as full,
+      steering the state of charge to 100% as the current falls towards
+      it. Defaults to 125 mA.
+
 required:
   - compatible
   - reg

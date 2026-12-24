@@ -711,6 +711,17 @@
 		flash-max-microamp = <2000000>;
 		flash-max-timeout-us = <1280000>;
 	};
+
+	/* Front camera flash, with the limits the vendor kernel sets */
+	led-2 {
+		function = LED_FUNCTION_FLASH;
+		color = <LED_COLOR_ID_WHITE>;
+		function-enumerator = <1>;
+		led-sources = <3>;
+		led-max-microamp = <150000>;
+		flash-max-microamp = <100000>;
+		flash-max-timeout-us = <1280000>;
+	};
 };
 
 &pm660l_wled {

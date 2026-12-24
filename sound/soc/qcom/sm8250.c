@@ -27,6 +27,7 @@ struct sm8250_snd_data {
 	bool usb_offload_jack_setup;
 	struct snd_soc_jack dp_jack;
 	bool jack_setup;
+	bool slimbus_7_sco;
 	unsigned int sco_rate;
 };
 
@@ -111,16 +112,12 @@ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
 
-	switch (cpu_dai->id) {
-	case SLIMBUS_7_RX:
-	case SLIMBUS_7_TX:
-		/* Bluetooth SCO */
+	if (data->slimbus_7_sco &&
+	    (cpu_dai->id == SLIMBUS_7_RX || cpu_dai->id == SLIMBUS_7_TX)) {
 		rate->min = rate->max = data->sco_rate;
 		channels->min = channels->max = 1;
 		snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
 		return 0;
-	default:
-		break;
 	}
 
 	rate->min = rate->max = 48000;
@@ -308,6 +305,7 @@ static int sm8250_platform_probe(struct platform_device *pdev)
 	data->sco_rate = 8000;
 	/* SDM660 family: SLIMBUS_7 carries the WCN3990 Bluetooth SCO */
 	if (of_device_is_compatible(dev->of_node, "qcom,sdm660-sndcard")) {
+		data->slimbus_7_sco = true;
 		card->controls = sm8250_sco_controls;
 		card->num_controls = ARRAY_SIZE(sm8250_sco_controls);
 	}

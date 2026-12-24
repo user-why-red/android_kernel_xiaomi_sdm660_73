@@ -384,6 +384,7 @@
 };
 
 &pm660_charger {
+	input-current-limit-microamp = <2000000>;
 	monitored-battery = <&battery>;
 
 	status = "okay";

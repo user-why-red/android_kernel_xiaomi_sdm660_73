@@ -20,6 +20,7 @@
 #include <linux/pm_wakeirq.h>
 #include <linux/of.h>
 #include <linux/power_supply.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/types.h>
 #include <linux/workqueue.h>
@@ -354,6 +355,7 @@
 #define DCP_CURRENT_UA					1500000
 #define FLOAT_CURRENT_UA				1000000
 #define CURRENT_MAX_UA					DCP_CURRENT_UA
+#define INPUT_LIMIT_MAX_UA				4800000
 
 /* AICL moves the input limit in steps, each raising usbin-icl-change */
 #define ICL_CHANGE_DELAY_MS				1000
@@ -389,6 +391,7 @@ struct smb_init_register {
  * @base:		Base address for smb registers
  * @regmap:		Register map
  * @batt_info:		Battery data from DT
+ * @input_limit_ua:	Highest current to draw from the USB input
  * @initial_charge_enable: Charging enable state before hardware setup
  * @lock:		Serialises the plug and source detection handlers
  * @status_change_work: Worker to handle plug/unplug events
@@ -408,6 +411,7 @@ struct smb_chip {
 	unsigned int base;
 	struct regmap *regmap;
 	struct power_supply_battery_info *batt_info;
+	unsigned int input_limit_ua;
 	u8 initial_charge_enable;
 
 	struct mutex lock;
@@ -611,10 +615,10 @@ static void smb_set_limit_for_source(struct smb_chip *chip, int charger_type)
 
 	switch (charger_type) {
 	case POWER_SUPPLY_USB_TYPE_CDP:
-		current_ua = CDP_CURRENT_UA;
+		current_ua = min(CDP_CURRENT_UA, chip->input_limit_ua);
 		break;
 	case POWER_SUPPLY_USB_TYPE_DCP:
-		current_ua = chip->batt_info->constant_charge_current_max_ua;
+		current_ua = chip->input_limit_ua;
 		/* Unknown sources with floating data lines get 1 A */
 		rc = regmap_read(chip->regmap,
 				 chip->base + APSD_RESULT_STATUS, &result);
@@ -1271,6 +1275,17 @@ static int smb_probe(struct platform_device *pdev)
 				     "Failed to get battery info\n");
 	if (chip->batt_info->constant_charge_current_max_ua == -EINVAL)
 		chip->batt_info->constant_charge_current_max_ua = DCP_CURRENT_UA;
+
+	/* Without a board limit, the battery's charge current limit applies */
+	rc = device_property_read_u32(chip->dev, "input-current-limit-microamp",
+				      &chip->input_limit_ua);
+	if (rc)
+		chip->input_limit_ua =
+			chip->batt_info->constant_charge_current_max_ua;
+	else if (chip->input_limit_ua > INPUT_LIMIT_MAX_UA)
+		return dev_err_probe(chip->dev, -EINVAL,
+				     "input-current-limit-microamp above %u\n",
+				     INPUT_LIMIT_MAX_UA);
 
 	rc = devm_delayed_work_autocancel(chip->dev, &chip->status_change_work,
 					  smb_status_change_work);

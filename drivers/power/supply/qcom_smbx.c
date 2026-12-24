@@ -355,6 +355,9 @@
 #define FLOAT_CURRENT_UA				1000000
 #define CURRENT_MAX_UA					DCP_CURRENT_UA
 
+/* AICL moves the input limit in steps, each raising usbin-icl-change */
+#define ICL_CHANGE_DELAY_MS				1000
+
 /* pmi8998 registers represent current in increments of 1/40th of an amp */
 #define CURRENT_SCALE_FACTOR				25000
 #define SMB2_FLOAT_VOLTAGE_MIN_UV			3487500
@@ -389,6 +392,7 @@ struct smb_init_register {
  * @initial_charge_enable: Charging enable state before hardware setup
  * @lock:		Serialises the plug and source detection handlers
  * @status_change_work: Worker to handle plug/unplug events
+ * @icl_change_work:	Worker to report the input limit once it settles
  * @cable_irq:		USB plugin IRQ
  * @wakeup_enabled:	If the cable IRQ will cause a wakeup
  * @src_change_irq:	The usbin-src-change IRQ reports detection results
@@ -408,6 +412,7 @@ struct smb_chip {
 
 	struct mutex lock;
 	struct delayed_work status_change_work;
+	struct delayed_work icl_change_work;
 	int cable_irq;
 	bool wakeup_enabled;
 	bool src_change_irq;
@@ -969,11 +974,20 @@ static irqreturn_t smb_handle_usb_source_change(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+static void smb_icl_change_work(struct work_struct *work)
+{
+	struct smb_chip *chip = container_of(work, struct smb_chip,
+					     icl_change_work.work);
+
+	power_supply_changed(chip->chg_psy);
+}
+
 static irqreturn_t smb_handle_usb_icl_change(int irq, void *data)
 {
 	struct smb_chip *chip = data;
 
-	power_supply_changed(chip->chg_psy);
+	mod_delayed_work(system_power_efficient_wq, &chip->icl_change_work,
+			 msecs_to_jiffies(ICL_CHANGE_DELAY_MS));
 
 	return IRQ_HANDLED;
 }
@@ -1261,6 +1275,12 @@ static int smb_probe(struct platform_device *pdev)
 	if (rc)
 		return dev_err_probe(chip->dev, rc,
 				     "Failed to init status change work\n");
+
+	rc = devm_delayed_work_autocancel(chip->dev, &chip->icl_change_work,
+					  smb_icl_change_work);
+	if (rc)
+		return dev_err_probe(chip->dev, rc,
+				     "Failed to init ICL change work\n");
 
 	if (power_supply_battery_info_has_prop(chip->batt_info,
 					       POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX)) {

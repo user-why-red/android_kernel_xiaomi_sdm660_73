@@ -72,6 +72,20 @@
 #define DW9800K_MODE_SAC_SHIFT		6
 #define DW9800K_DEFAULT_VCM_FREQ		0x10
 
+/*
+ * There is no public register description of the DW9714V. These are the
+ * writes the vendor camera stack of the Xiaomi Redmi Note 5 Pro makes:
+ * an unlock write to 0xed, then the DW9800K layout for the control, mode
+ * and prescale registers, plus a SAC timing register.
+ */
+#define DW9714V_ADVANCED_MODE		CCI_REG8(0xed)
+#define DW9714V_ADVANCED_MODE_ENTER	0xab
+#define DW9714V_DEFAULT_SAC		2
+#define DW9714V_MODE_LOW_BITS		0x04
+#define DW9714V_DEFAULT_VCM_FREQ	0x01
+#define DW9714V_SAC_TIME		CCI_REG8(8)
+#define DW9714V_DEFAULT_SAC_TIME	0x56
+
 #define to_dw9719_device(x) container_of(x, struct dw9719_device, sd)
 
 enum dw9719_model {
@@ -79,6 +93,7 @@ enum dw9719_model {
 	DW9719,
 	DW9761,
 	DW9800K,
+	DW9714V,
 };
 
 struct dw9719_device {
@@ -144,6 +159,11 @@ static int dw9719_power_up(struct dw9719_device *dw9719, bool detect)
 			dw9719->sac_mode = DW9800K_DEFAULT_SAC;
 			dw9719->vcm_freq = DW9800K_DEFAULT_VCM_FREQ;
 			goto props;
+		case DW9714V:
+			dw9719->mode_low_bits = DW9714V_MODE_LOW_BITS;
+			dw9719->sac_mode = DW9714V_DEFAULT_SAC;
+			dw9719->vcm_freq = DW9714V_DEFAULT_VCM_FREQ;
+			goto props;
 		default:
 			break;
 		}
@@ -188,6 +208,18 @@ props:
 	}
 
 	switch (dw9719->model) {
+	case DW9714V:
+		cci_write(dw9719->regmap, DW9714V_ADVANCED_MODE,
+			  DW9714V_ADVANCED_MODE_ENTER, &ret);
+		cci_write(dw9719->regmap, DW9719_CONTROL, DW9719_SHUTDOWN, &ret);
+		cci_write(dw9719->regmap, DW9719_CONTROL, DW9719_STANDBY, &ret);
+		fsleep(1000);
+		cci_write(dw9719->regmap, DW9719_MODE, dw9719->mode_low_bits |
+			  (dw9719->sac_mode << DW9800K_MODE_SAC_SHIFT), &ret);
+		cci_write(dw9719->regmap, DW9719_VCM_FREQ, dw9719->vcm_freq, &ret);
+		cci_write(dw9719->regmap, DW9714V_SAC_TIME,
+			  DW9714V_DEFAULT_SAC_TIME, &ret);
+		break;
 	case DW9800K:
 		cci_write(dw9719->regmap, DW9719_CONTROL, DW9719_ENABLE_RINGING, &ret);
 		cci_write(dw9719->regmap, DW9719_MODE,
@@ -440,6 +472,7 @@ static void dw9719_remove(struct i2c_client *client)
 }
 
 static const struct i2c_device_id dw9719_id_table[] = {
+	{ .name = "dw9714v", .driver_data = (kernel_ulong_t)DW9714V },
 	{ .name = "dw9718s", .driver_data = (kernel_ulong_t)DW9718S },
 	{ .name = "dw9719", .driver_data = (kernel_ulong_t)DW9719 },
 	{ .name = "dw9761", .driver_data = (kernel_ulong_t)DW9761 },
@@ -449,6 +482,7 @@ static const struct i2c_device_id dw9719_id_table[] = {
 MODULE_DEVICE_TABLE(i2c, dw9719_id_table);
 
 static const struct of_device_id dw9719_of_table[] = {
+	{ .compatible = "dongwoon,dw9714v", .data = (const void *)DW9714V },
 	{ .compatible = "dongwoon,dw9718s", .data = (const void *)DW9718S },
 	{ .compatible = "dongwoon,dw9719", .data = (const void *)DW9719 },
 	{ .compatible = "dongwoon,dw9761", .data = (const void *)DW9761 },

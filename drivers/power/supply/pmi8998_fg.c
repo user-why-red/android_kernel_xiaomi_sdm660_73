@@ -42,6 +42,9 @@
 #define BATT_INFO_JEITA_COOL		0x163
 #define BATT_INFO_JEITA_WARM		0x164
 #define BATT_INFO_JEITA_HOT		0x165
+#define BATT_INFO_ESR_PULL_DN_CFG	0x169
+#define ESR_PULL_DOWN_IVAL_MASK		GENMASK(3, 2)
+#define ESR_MEAS_CUR_120MA		(0x1 << 2)
 #define PARAM_ADDR_BATT_VOLTAGE		0x1a0
 #define PARAM_ADDR_BATT_CURRENT		0x1a2
 #define PARAM_ADDR_BATT_VOLTAGE_CP	0x1a6
@@ -84,15 +87,23 @@
 #define SRAM_TRIES			3
 
 /* SRAM configuration of the PM660 fuel gauge */
+#define SRAM_ESR_PULSE_WORD		2
+#define SRAM_ESR_PULSE_OFFSET		3
 #define SRAM_CUTOFF_CURR_WORD		4
 #define SRAM_CUTOFF_VOLT_WORD		5
 #define SRAM_SYS_TERM_CURR_WORD		6
+#define SRAM_ESR_FILTER_WORD		8
+#define SRAM_DELTA_BSOC_WORD		12
+#define SRAM_DELTA_BSOC_OFFSET		3
+#define SRAM_DELTA_MSOC_WORD		13
 #define SRAM_TERM_WORD			15
 #define SRAM_CHG_TERM_BASE_OFFSET	0
 #define SRAM_CHG_TERM_CURR_OFFSET	1
 #define SRAM_EMPTY_VOLT_OFFSET		3
 #define SRAM_RECHARGE_WORD		16
 #define SRAM_RECHARGE_VOLT_OFFSET	1
+#define SRAM_ESR_CFG_WORD		19
+#define VOLTAGE_MODE_SAT_CLEAR_BIT	BIT(3)
 
 /* Defaults of the downstream driver */
 #define CUTOFF_VOLT_DEFAULT_UV		3200000
@@ -102,6 +113,10 @@
 #define CHG_TERM_CURR_DEFAULT_UA	100000
 #define CHG_TERM_BASE_DEFAULT_UA	75000
 #define SYS_TERM_CURR_DEFAULT_UA	125000
+#define DELTA_SOC_DEFAULT_PCT		1
+#define ESR_PULSE_THRESH_DEFAULT_UA	110000
+#define ESR_TIGHT_FILTER_DEFAULT_UPCT	3907
+#define ESR_BROAD_FILTER_DEFAULT_UPCT	99610
 
 #define BATT_TEMP_LSB_MASK		GENMASK(7, 0)
 #define BATT_TEMP_MSB_MASK		GENMASK(2, 0)
@@ -952,6 +967,55 @@ static s32 pmi8998_fg_encode_curr(s32 ua)
 }
 
 /*
+ * Algorithm settings the downstream driver writes at every boot, with its
+ * defaults: the state of charge steps that raise an interrupt, and the
+ * pulse, filters and current of the battery resistance (ESR) measurement.
+ */
+static int pmi8998_fg_configure_algorithm(struct pmi8998_fg_chip *chip)
+{
+	u8 delta = DELTA_SOC_DEFAULT_PCT * 2048 / 100;
+	u8 pulse = div_u64((u64)ESR_PULSE_THRESH_DEFAULT_UA * 100, 390625);
+	u8 filter[2] = {
+		ESR_TIGHT_FILTER_DEFAULT_UPCT * 512 / 1000000,
+		ESR_BROAD_FILTER_DEFAULT_UPCT * 512 / 1000000,
+	};
+	u8 cfg;
+	int ret;
+
+	ret = pmi8998_fg_sram_write(chip, SRAM_DELTA_MSOC_WORD, 0, &delta, 1);
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_sram_write(chip, SRAM_DELTA_BSOC_WORD,
+				    SRAM_DELTA_BSOC_OFFSET, &delta, 1);
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_sram_write(chip, SRAM_ESR_PULSE_WORD,
+				    SRAM_ESR_PULSE_OFFSET, &pulse, 1);
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_sram_write(chip, SRAM_ESR_FILTER_WORD, 0, filter,
+				    sizeof(filter));
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_sram_read(chip, SRAM_ESR_CFG_WORD, 0, &cfg, 1);
+	if (ret)
+		return ret;
+
+	cfg |= VOLTAGE_MODE_SAT_CLEAR_BIT;
+	ret = pmi8998_fg_sram_write(chip, SRAM_ESR_CFG_WORD, 0, &cfg, 1);
+	if (ret)
+		return ret;
+
+	return pmi8998_fg_masked_write(chip, BATT_INFO_ESR_PULL_DN_CFG,
+				       ESR_PULL_DOWN_IVAL_MASK,
+				       ESR_MEAS_CUR_120MA);
+}
+
+/*
  * The charger resumes once the battery falls below the recharge voltage.
  * In the cool and warm zones the hardware lowers the float voltage, so a
  * board can give a lower recharge voltage there, or charging would
@@ -1097,6 +1161,10 @@ static int pmi8998_fg_configure(struct pmi8998_fg_chip *chip)
 	term[SRAM_EMPTY_VOLT_OFFSET] = empty;
 
 	ret = pmi8998_fg_sram_write(chip, SRAM_TERM_WORD, 0, term, sizeof(term));
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_configure_algorithm(chip);
 	if (ret)
 		return ret;
 

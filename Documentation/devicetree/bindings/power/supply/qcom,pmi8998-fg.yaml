@@ -23,12 +23,16 @@ properties:
     maxItems: 1
 
   interrupts:
+    minItems: 1
     items:
       - description: State of charge change interrupt
+      - description: Battery temperature change interrupt
 
   interrupt-names:
+    minItems: 1
     items:
       - const: soc-delta
+      - const: batt-temp-delta
 
   monitored-battery: true
 
@@ -38,6 +42,22 @@ properties:
     description:
       Battery voltage below which charging resumes after the battery was
       charged full. Defaults to 4.25 V.
+    minimum: 2000000
+    maximum: 5984375
+
+  qcom,recharge-voltage-cool-microvolt:
+    description:
+      Recharge voltage while the battery is in the cool zone of the JEITA
+      thresholds, where the charger lowers the float voltage. Defaults to
+      qcom,recharge-voltage-microvolt.
+    minimum: 2000000
+    maximum: 5984375
+
+  qcom,recharge-voltage-warm-microvolt:
+    description:
+      Recharge voltage while the battery is in the warm zone of the JEITA
+      thresholds, where the charger lowers the float voltage. Defaults to
+      qcom,recharge-voltage-microvolt.
     minimum: 2000000
     maximum: 5984375
 

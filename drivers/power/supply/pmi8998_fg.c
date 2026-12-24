@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Copyright (c) 2020, The Linux Foundation. All rights reserved. */
+/* Copyright (c) 2026, Santhosh <santhosh.user.why.red@gmail.com> */
 
 #include <linux/delay.h>
 #include <linux/device.h>
@@ -7,14 +8,19 @@
 #include <linux/kernel.h>
 #include <linux/math64.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of_address.h>
 #include <linux/of_device.h>
 #include <linux/of_irq.h>
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/types.h>
 #include <linux/workqueue.h>
+#include <soc/qcom/qcom-spmi-pmic.h>
+
+#include <asm/byteorder.h>
 
 /* SOC */
 #define BATT_MONOTONIC_SOC		0x009
@@ -38,11 +44,16 @@
 #define MEM_INTF_IMA_CFG		0x452
 #define STATIC_CLK_EN_BIT		BIT(4)
 #define IACS_CLR_BIT			BIT(2)
+#define MEM_INTF_IMA_OPR_STS		0x454
+#define IACS_RDY_BIT			BIT(1)
 #define MEM_INTF_IMA_EXP_STS		0x455
 #define IMA_EXP_ERR_MASK		(BIT(0) | BIT(1) | BIT(3) | BIT(4) | \
 					 BIT(5) | BIT(7))
 #define MEM_INTF_IMA_HW_STS		0x456
+#define MEM_INTF_BEAT_COUNT		0x457
+#define BEAT_COUNT_MASK			GENMASK(3, 0)
 #define MEM_INTF_IMA_ERR_STS		0x45f
+#define MEM_INTF_IMA_BYTE_EN		0x460
 #define MEM_INTF_ADDR_LSB		0x461
 #define MEM_INTF_ADDR_MSB		0x462
 #define MEM_INTF_RD_DATA0		0x467
@@ -54,6 +65,30 @@
 
 #define IACS_CLEAR_TRIES		250
 
+#define SRAM_BYTES_PER_WORD		4
+#define SRAM_ADDRESS_MAX		255
+#define SRAM_TRIES			3
+
+/* SRAM configuration of the PM660 fuel gauge */
+#define SRAM_CUTOFF_CURR_WORD		4
+#define SRAM_CUTOFF_VOLT_WORD		5
+#define SRAM_SYS_TERM_CURR_WORD		6
+#define SRAM_TERM_WORD			15
+#define SRAM_CHG_TERM_BASE_OFFSET	0
+#define SRAM_CHG_TERM_CURR_OFFSET	1
+#define SRAM_EMPTY_VOLT_OFFSET		3
+#define SRAM_RECHARGE_WORD		16
+#define SRAM_RECHARGE_VOLT_OFFSET	1
+
+/* Defaults of the downstream driver */
+#define CUTOFF_VOLT_DEFAULT_UV		3200000
+#define CUTOFF_CURR_DEFAULT_UA		500000
+#define EMPTY_VOLT_DEFAULT_UV		2850000
+#define RECHARGE_VOLT_DEFAULT_UV	4250000
+#define CHG_TERM_CURR_DEFAULT_UA	100000
+#define CHG_TERM_BASE_DEFAULT_UA	75000
+#define SYS_TERM_CURR_DEFAULT_UA	125000
+
 #define BATT_TEMP_LSB_MASK		GENMASK(7, 0)
 #define BATT_TEMP_MSB_MASK		GENMASK(2, 0)
 
@@ -62,6 +97,8 @@ struct pmi8998_fg_chip {
 	unsigned int base;
 	struct regmap *regmap;
 	struct notifier_block nb;
+	struct mutex sram_lock;
+	const struct qcom_spmi_pmic *pmic;
 
 	struct power_supply *batt_psy;
 	struct power_supply *chg_psy;
@@ -101,7 +138,8 @@ static int pmi8998_fg_read(struct pmi8998_fg_chip *chip, u8 *val, u16 addr, int 
  * @param len Number of registers (bytes) to write
  * @return int 0 on success, negative errno on error
  */
-static int pmi8998_fg_write(struct pmi8998_fg_chip *chip, u8 *val, u16 addr, int len)
+static int pmi8998_fg_write(struct pmi8998_fg_chip *chip, const u8 *val,
+			    u16 addr, int len)
 {
 	bool sec_access = (addr & 0xff) > 0xd0;
 	u8 sec_addr_val = 0xa5;
@@ -556,6 +594,410 @@ static int pmi8998_fg_clear_ima(struct pmi8998_fg_chip *chip, bool check_hw_sts)
 	return 0;
 }
 
+static int pmi8998_fg_wait_iacs_ready(struct pmi8998_fg_chip *chip)
+{
+	unsigned int sts;
+	int ret;
+
+	/* The ready bit can lag the previous access */
+	usleep_range(30, 35);
+
+	ret = regmap_read_poll_timeout(chip->regmap,
+				       chip->base + MEM_INTF_IMA_OPR_STS, sts,
+				       sts & IACS_RDY_BIT, 5000, 1500000);
+	if (ret == -ETIMEDOUT) {
+		dev_err(chip->dev, "IACS not ready, opr_sts=%#x\n", sts);
+		ret = pmi8998_fg_clear_ima(chip, false);
+		return ret ? ret : -EBUSY;
+	}
+
+	return ret;
+}
+
+static int pmi8998_fg_set_sram_address(struct pmi8998_fg_chip *chip,
+				       u16 address)
+{
+	/* The address MSB is always zero on gen3 */
+	u8 buf[2] = { address & 0xff, 0 };
+
+	return pmi8998_fg_write(chip, buf, MEM_INTF_ADDR_LSB, 2);
+}
+
+/*
+ * One IMA read of len bytes, starting at byte offset of SRAM word address.
+ * The PM660 fuel gauge only supports single (one word) transactions, so
+ * the address is moved on after every word. The caller releases the
+ * memory interface.
+ */
+static int pmi8998_fg_sram_read_once(struct pmi8998_fg_chip *chip,
+				     u16 address, u8 offset, u8 *val, int len)
+{
+	unsigned int req, start, end;
+	int n, ret;
+
+	/* Wait for any other user of the interface to let go */
+	ret = regmap_read_poll_timeout(chip->regmap, chip->base + MEM_INTF_CFG,
+				       req, !(req & MEM_ACCESS_REQ_BIT),
+				       4000, 20000);
+	if (ret)
+		return ret == -ETIMEDOUT ? -EBUSY : ret;
+
+	ret = pmi8998_fg_masked_write(chip, MEM_INTF_CFG,
+				      MEM_ACCESS_REQ_BIT | IACS_SLCT_BIT,
+				      MEM_ACCESS_REQ_BIT | IACS_SLCT_BIT);
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_masked_write(chip, MEM_INTF_IMA_CTL,
+				      MEM_ACS_BURST_BIT | IMA_WR_EN_BIT, 0);
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_wait_iacs_ready(chip);
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_set_sram_address(chip, address);
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_wait_iacs_ready(chip);
+	if (ret)
+		return ret;
+
+	/* The fuel gauge algorithm must not run while the words are read */
+	ret = regmap_read(chip->regmap, chip->base + MEM_INTF_BEAT_COUNT,
+			  &start);
+	if (ret)
+		return ret;
+
+	while (len > 0) {
+		n = min_t(int, SRAM_BYTES_PER_WORD - offset, len);
+		ret = pmi8998_fg_read(chip, val, MEM_INTF_RD_DATA0 + offset, n);
+		if (ret)
+			return ret;
+
+		val += n;
+		len -= n;
+		offset = 0;
+
+		ret = pmi8998_fg_clear_ima(chip, false);
+		if (ret)
+			return ret;
+
+		if (len) {
+			ret = pmi8998_fg_set_sram_address(chip, ++address);
+			if (ret)
+				return ret;
+		}
+
+		ret = pmi8998_fg_wait_iacs_ready(chip);
+		if (ret)
+			return ret;
+	}
+
+	ret = regmap_read(chip->regmap, chip->base + MEM_INTF_BEAT_COUNT, &end);
+	if (ret)
+		return ret;
+
+	if ((start ^ end) & BEAT_COUNT_MASK)
+		return -EAGAIN;
+
+	return 0;
+}
+
+static int pmi8998_fg_sram_read(struct pmi8998_fg_chip *chip, u16 address,
+				u8 offset, u8 *val, int len)
+{
+	int tries = SRAM_TRIES;
+	int ret, rel;
+
+	if (offset >= SRAM_BYTES_PER_WORD || len <= 0 ||
+	    address + (offset + len - 1) / SRAM_BYTES_PER_WORD >
+	    SRAM_ADDRESS_MAX)
+		return -EINVAL;
+
+	guard(mutex)(&chip->sram_lock);
+
+	do {
+		ret = pmi8998_fg_sram_read_once(chip, address, offset, val,
+						len);
+
+		rel = pmi8998_fg_masked_write(chip, MEM_INTF_CFG,
+					      MEM_ACCESS_REQ_BIT |
+					      IACS_SLCT_BIT, 0);
+		if (!ret)
+			ret = rel;
+	} while ((ret == -EAGAIN || ret == -EBUSY) && --tries);
+
+	if (ret)
+		dev_err(chip->dev, "Failed to read SRAM word %u: %d\n",
+			address, ret);
+
+	return ret;
+}
+
+/*
+ * One IMA write of len bytes, starting at byte offset of SRAM word
+ * address, one word per transaction. Only the bytes given are written:
+ * the byte enables mask the rest of each word. The caller releases the
+ * memory interface.
+ */
+static int pmi8998_fg_sram_write_once(struct pmi8998_fg_chip *chip,
+				      u16 address, u8 offset, const u8 *val,
+				      int len)
+{
+	u8 byte_en, zero = 0;
+	unsigned int req;
+	int n, ret;
+
+	ret = regmap_read_poll_timeout(chip->regmap, chip->base + MEM_INTF_CFG,
+				       req, !(req & MEM_ACCESS_REQ_BIT),
+				       4000, 20000);
+	if (ret)
+		return ret == -ETIMEDOUT ? -EBUSY : ret;
+
+	ret = pmi8998_fg_masked_write(chip, MEM_INTF_CFG,
+				      MEM_ACCESS_REQ_BIT | IACS_SLCT_BIT,
+				      MEM_ACCESS_REQ_BIT | IACS_SLCT_BIT);
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_masked_write(chip, MEM_INTF_IMA_CTL,
+				      MEM_ACS_BURST_BIT | IMA_WR_EN_BIT,
+				      IMA_WR_EN_BIT);
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_wait_iacs_ready(chip);
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_set_sram_address(chip, address);
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_wait_iacs_ready(chip);
+	if (ret)
+		return ret;
+
+	while (len > 0) {
+		n = min_t(int, SRAM_BYTES_PER_WORD - offset, len);
+		byte_en = GENMASK(offset + n - 1, offset);
+
+		ret = pmi8998_fg_write(chip, &byte_en, MEM_INTF_IMA_BYTE_EN, 1);
+		if (ret)
+			return ret;
+
+		ret = pmi8998_fg_write(chip, val,
+				       MEM_INTF_WR_DATA0 + offset, n);
+		if (ret)
+			return ret;
+
+		/*
+		 * Writing WR_DATA3 starts the transaction. When byte 3 is not
+		 * part of the write, a dummy value starts it; the byte enables
+		 * keep it out of the SRAM.
+		 */
+		if (!(byte_en & BIT(3))) {
+			ret = pmi8998_fg_write(chip, &zero, MEM_INTF_WR_DATA3, 1);
+			if (ret)
+				return ret;
+		}
+
+		ret = pmi8998_fg_clear_ima(chip, false);
+		if (ret)
+			return ret;
+
+		val += n;
+		len -= n;
+		offset = 0;
+
+		if (len) {
+			ret = pmi8998_fg_set_sram_address(chip, ++address);
+			if (ret)
+				return ret;
+		}
+
+		ret = pmi8998_fg_wait_iacs_ready(chip);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
+static int pmi8998_fg_sram_write(struct pmi8998_fg_chip *chip, u16 address,
+				 u8 offset, const u8 *val, int len)
+{
+	int tries = SRAM_TRIES;
+	int ret, rel;
+
+	if (offset >= SRAM_BYTES_PER_WORD || len <= 0 ||
+	    address + (offset + len - 1) / SRAM_BYTES_PER_WORD >
+	    SRAM_ADDRESS_MAX)
+		return -EINVAL;
+
+	guard(mutex)(&chip->sram_lock);
+
+	do {
+		ret = pmi8998_fg_sram_write_once(chip, address, offset, val,
+						 len);
+
+		rel = pmi8998_fg_masked_write(chip, MEM_INTF_CFG,
+					      MEM_ACCESS_REQ_BIT |
+					      IACS_SLCT_BIT, 0);
+		if (!ret)
+			ret = rel;
+	} while ((ret == -EAGAIN || ret == -EBUSY) && --tries);
+
+	if (ret)
+		dev_err(chip->dev, "Failed to write SRAM word %u: %d\n",
+			address, ret);
+
+	return ret;
+}
+
+/* Write the len low bytes of raw, little endian, from offset of word */
+static int pmi8998_fg_sram_write_raw(struct pmi8998_fg_chip *chip, u16 word,
+				     u8 offset, s32 raw, int len)
+{
+	__le32 buf = cpu_to_le32(raw);
+
+	return pmi8998_fg_sram_write(chip, word, offset, (u8 *)&buf, len);
+}
+
+/*
+ * The encodings are those of the downstream driver for this layout: a
+ * voltage in 244.141 uV steps, a one byte voltage in 15.625 mV steps
+ * above 2 V, a current in 122.07 uA steps (negative when charging), the
+ * charge termination current in 3.90625 mA steps and its base in
+ * 0.9765625 mA steps.
+ */
+static s32 pmi8998_fg_encode_volt(u32 uv)
+{
+	return div_u64((u64)uv * 1000, 244141);
+}
+
+static int pmi8998_fg_encode_volt_byte(u32 uv, u8 *raw)
+{
+	u32 val;
+
+	if (uv < 2000000)
+		return -ERANGE;
+
+	val = (uv - 2000000) / 15625;
+	if (val > U8_MAX)
+		return -ERANGE;
+
+	*raw = val;
+	return 0;
+}
+
+static s32 pmi8998_fg_encode_curr(s32 ua)
+{
+	return div_s64((s64)ua * 1000, 122070);
+}
+
+static int pmi8998_fg_configure(struct pmi8998_fg_chip *chip)
+{
+	struct power_supply_battery_info *info;
+	u32 cutoff_uv = CUTOFF_VOLT_DEFAULT_UV;
+	u32 term_ua = CHG_TERM_CURR_DEFAULT_UA;
+	u32 sys_term_ua = SYS_TERM_CURR_DEFAULT_UA;
+	u32 recharge_uv = RECHARGE_VOLT_DEFAULT_UV;
+	u8 term[SRAM_BYTES_PER_WORD], recharge, empty;
+	s32 cutoff, sys_term;
+	u64 chg_term;
+	u32 val;
+	int ret;
+
+	/*
+	 * Only the PM660 layout and its single word memory access are
+	 * known to work here. The downstream driver reaches the PMI8998
+	 * SRAM through DMA instead, with a different layout on revision 1.
+	 */
+	if (chip->pmic->subtype != PM660_SUBTYPE)
+		return 0;
+
+	ret = power_supply_get_battery_info(chip->batt_psy, &info);
+	if (ret)
+		return dev_err_probe(chip->dev, ret,
+				     "Failed to get battery info\n");
+
+	if (power_supply_battery_info_has_prop(info,
+			POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN))
+		cutoff_uv = info->voltage_min_design_uv;
+	if (power_supply_battery_info_has_prop(info,
+			POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT))
+		term_ua = info->charge_term_current_ua;
+
+	power_supply_put_battery_info(chip->batt_psy, info);
+
+	if (!device_property_read_u32(chip->dev,
+				      "qcom,sys-term-current-microamp", &val))
+		sys_term_ua = val;
+	if (!device_property_read_u32(chip->dev,
+				      "qcom,recharge-voltage-microvolt", &val))
+		recharge_uv = val;
+
+	if (sys_term_ua > S32_MAX)
+		return dev_err_probe(chip->dev, -ERANGE,
+				     "System termination current out of range\n");
+
+	cutoff = pmi8998_fg_encode_volt(cutoff_uv);
+	chg_term = div_u64((u64)term_ua * 100, 390625);
+	sys_term = pmi8998_fg_encode_curr(-(s32)sys_term_ua);
+	if (cutoff > U16_MAX || chg_term > U8_MAX || sys_term < -(1 << 23))
+		return dev_err_probe(chip->dev, -ERANGE,
+				     "Battery limits out of range\n");
+
+	ret = pmi8998_fg_encode_volt_byte(recharge_uv, &recharge);
+	if (ret)
+		return dev_err_probe(chip->dev, ret,
+				     "Recharge voltage out of range\n");
+
+	ret = pmi8998_fg_encode_volt_byte(EMPTY_VOLT_DEFAULT_UV, &empty);
+	if (ret)
+		return ret;
+
+	/* State of charge is 0% at the cutoff voltage */
+	ret = pmi8998_fg_sram_write_raw(chip, SRAM_CUTOFF_VOLT_WORD, 0,
+					cutoff, 2);
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_sram_write_raw(chip, SRAM_CUTOFF_CURR_WORD, 0,
+					pmi8998_fg_encode_curr(CUTOFF_CURR_DEFAULT_UA),
+					3);
+	if (ret)
+		return ret;
+
+	/* State of charge reaches 100% as the charge current falls to this */
+	ret = pmi8998_fg_sram_write_raw(chip, SRAM_SYS_TERM_CURR_WORD, 0,
+					sys_term, 3);
+	if (ret)
+		return ret;
+
+	ret = pmi8998_fg_sram_read(chip, SRAM_TERM_WORD, 0, term, sizeof(term));
+	if (ret)
+		return ret;
+
+	term[SRAM_CHG_TERM_BASE_OFFSET] =
+		div_u64((u64)CHG_TERM_BASE_DEFAULT_UA * 1024, 1000000);
+	term[SRAM_CHG_TERM_CURR_OFFSET] = chg_term;
+	/* Below the empty voltage the state of charge is reported as 0% */
+	term[SRAM_EMPTY_VOLT_OFFSET] = empty;
+
+	ret = pmi8998_fg_sram_write(chip, SRAM_TERM_WORD, 0, term, sizeof(term));
+	if (ret)
+		return ret;
+
+	/* The charger resumes once the battery falls below this */
+	return pmi8998_fg_sram_write(chip, SRAM_RECHARGE_WORD,
+				     SRAM_RECHARGE_VOLT_OFFSET, &recharge, 1);
+}
+
 static irqreturn_t pmi8998_fg_handle_soc_delta(int irq, void *data)
 {
 	struct pmi8998_fg_chip *chip = data;
@@ -635,6 +1077,10 @@ static int pmi8998_fg_probe(struct platform_device *pdev)
 
 	chip->dev = &pdev->dev;
 
+	ret = devm_mutex_init(chip->dev, &chip->sram_lock);
+	if (ret)
+		return ret;
+
 	chip->regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!chip->regmap) {
 		dev_err(chip->dev, "Failed to locate the regmap\n");
@@ -648,6 +1094,11 @@ static int pmi8998_fg_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 	chip->base = be32_to_cpu(*prop_addr);
+
+	chip->pmic = qcom_pmic_get(chip->dev);
+	if (IS_ERR(chip->pmic))
+		return dev_err_probe(chip->dev, PTR_ERR(chip->pmic),
+				     "Failed to get the PMIC\n");
 
 	/*
 	 * Change the FG_MEM_INT interrupt to track IACS_READY
@@ -706,6 +1157,10 @@ static int pmi8998_fg_probe(struct platform_device *pdev)
 	}
 
 	platform_set_drvdata(pdev, chip);
+
+	ret = pmi8998_fg_configure(chip);
+	if (ret)
+		return ret;
 
 	/* Get soc-delta IRQ */
 	irq = of_irq_get_byname(pdev->dev.of_node, "soc-delta");

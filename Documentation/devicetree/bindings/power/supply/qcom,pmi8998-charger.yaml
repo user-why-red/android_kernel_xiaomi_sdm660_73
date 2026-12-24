@@ -42,6 +42,12 @@ properties:
       - const: usbin_i
       - const: usbin_v
 
+  input-current-limit-microamp:
+    description:
+      Highest current the board may draw from the USB input. Without it
+      the battery's constant-charge-current-max-microamp is used.
+    maximum: 4800000
+
   monitored-battery: true
 
 required:

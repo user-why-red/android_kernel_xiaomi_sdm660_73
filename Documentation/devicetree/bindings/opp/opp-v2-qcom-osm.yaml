@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/opp/opp-v2-qcom-osm.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Qualcomm OSM CPU OPP
+
+maintainers:
+  - Santhosh <santhosh.user.why.red@gmail.com>
+
+description:
+  On SoCs where the OS programs the CPU Operating State Manager (OSM),
+  such as SDM630 and SDM660, the OSM lookup table is built from the CPU
+  OPPs, see qcom,cpufreq-hw.yaml. The voltage of each OPP comes from the
+  CPR power domain OPP it requires. The PLL settings and the MEM-ACC level
+  that the OSM applies at each OPP come from Qualcomm's calibration and
+  cannot be derived from the frequency, so each OPP carries them.
+
+allOf:
+  - $ref: opp-v2-base.yaml#
+
+properties:
+  compatible:
+    const: operating-points-v2-qcom-osm
+
+  opp-shared: true
+
+patternProperties:
+  '^opp-?[0-9]+$':
+    type: object
+    additionalProperties: false
+
+    properties:
+      opp-hz: true
+
+      opp-supported-hw: true
+
+      required-opps: true
+
+      qcom,pll-override:
+        description:
+          Value the OSM writes to the PLL override register of the cluster
+          at this OPP.
+        $ref: /schemas/types.yaml#/definitions/uint32
+
+      qcom,spare-data:
+        description:
+          Value the OSM writes to the spare register of the cluster at this
+          OPP, holding the MEM-ACC level of the OPP. Zero when absent.
+        $ref: /schemas/types.yaml#/definitions/uint32
+
+      qcom,pll-div:
+        description:
+          PLL divider field of the OSM lookup table entry of this OPP. With
+          a divider, the OSM runs the PLL at a multiple of the CPU frequency
+          and divides the CPU clock down. Zero when absent.
+        $ref: /schemas/types.yaml#/definitions/uint32
+        maximum: 3
+
+    required:
+      - opp-hz
+      - required-opps
+      - qcom,pll-override
+
+required:
+  - compatible
+
+additionalProperties: false
+
+examples:
+  - |
+    opp-table-cpu0 {
+        compatible = "operating-points-v2-qcom-osm";
+        opp-shared;
+
+        opp-300000000 {
+            opp-hz = /bits/ 64 <300000000>;
+            opp-supported-hw = <0x1b>;
+            required-opps = <&cprh_opp1>;
+            qcom,pll-override = <0x01200020>;
+            qcom,spare-data = <1>;
+        };
+
+        opp-633600000 {
+            opp-hz = /bits/ 64 <633600000>;
+            opp-supported-hw = <0x1b>;
+            required-opps = <&cprh_opp2>;
+            qcom,pll-override = <0x03200020>;
+            qcom,spare-data = <1>;
+            qcom,pll-div = <1>;
+        };
+    };
+...

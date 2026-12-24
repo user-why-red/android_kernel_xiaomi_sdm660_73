@@ -504,6 +504,7 @@
 		vif-supply = <&vreg_l11a_1p8>;
 
 		lens-focus = <&cam_rear_vcm>;
+		flash-leds = <&rear_flash_led>;
 
 		orientation = <1>;
 		rotation = <270>;
@@ -534,6 +535,8 @@
 		vana-supply = <&cam_rear_avdd_2p8>;
 		vdig-supply = <&cam_front_dvdd>;
 		vif-supply = <&vreg_l11a_1p8>;
+
+		flash-leds = <&front_flash_led>;
 
 		orientation = <0>;
 		rotation = <270>;
@@ -702,7 +705,7 @@
 	 * The rear flash is two LEDs of the same colour on two channels,
 	 * which the vendor kernel always drives together.
 	 */
-	led-1 {
+	rear_flash_led: led-1 {
 		function = LED_FUNCTION_FLASH;
 		color = <LED_COLOR_ID_WHITE>;
 		function-enumerator = <0>;
@@ -713,7 +716,7 @@
 	};
 
 	/* Front camera flash, with the limits the vendor kernel sets */
-	led-2 {
+	front_flash_led: led-2 {
 		function = LED_FUNCTION_FLASH;
 		color = <LED_COLOR_ID_WHITE>;
 		function-enumerator = <1>;

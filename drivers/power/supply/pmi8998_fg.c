@@ -13,6 +13,8 @@
 #include <linux/of_device.h>
 #include <linux/of_irq.h>
 #include <linux/platform_device.h>
+#include <linux/pm_wakeirq.h>
+#include <linux/pm_wakeup.h>
 #include <linux/power_supply.h>
 #include <linux/property.h>
 #include <linux/regmap.h>
@@ -27,7 +29,15 @@
 #define BATT_MONOTONIC_SOC		0x009
 
 /* BATT */
+#define BATT_INFO_BATT_TEMP_STS		0x106
+#define JEITA_TOO_HOT_STS_BIT		BIT(7)
+#define JEITA_HOT_STS_BIT		BIT(6)
+#define JEITA_COLD_STS_BIT		BIT(5)
+#define JEITA_TOO_COLD_STS_BIT		BIT(4)
 #define PARAM_ADDR_BATT_TEMP		0x150
+#define BATT_INFO_BATT_TMPR_INTR	0x159
+#define CHANGE_THOLD_MASK		GENMASK(1, 0)
+#define BTEMP_DELTA_2K			0x0
 #define BATT_INFO_JEITA_COLD		0x162
 #define BATT_INFO_JEITA_COOL		0x163
 #define BATT_INFO_JEITA_WARM		0x164
@@ -96,6 +106,14 @@
 #define BATT_TEMP_LSB_MASK		GENMASK(7, 0)
 #define BATT_TEMP_MSB_MASK		GENMASK(2, 0)
 
+/* Battery temperature zones of the hardware JEITA thresholds */
+enum pmi8998_fg_zone {
+	FG_ZONE_NORMAL,
+	FG_ZONE_COOL,
+	FG_ZONE_WARM,
+	FG_ZONE_COUNT,
+};
+
 struct pmi8998_fg_chip {
 	struct device *dev;
 	unsigned int base;
@@ -103,6 +121,10 @@ struct pmi8998_fg_chip {
 	struct notifier_block nb;
 	struct mutex sram_lock;
 	const struct qcom_spmi_pmic *pmic;
+	bool sram_configured;
+	u8 recharge[FG_ZONE_COUNT];
+	struct mutex zone_lock;
+	int zone;
 
 	struct power_supply *batt_psy;
 	struct power_supply *chg_psy;
@@ -929,6 +951,43 @@ static s32 pmi8998_fg_encode_curr(s32 ua)
 	return div_s64((s64)ua * 1000, 122070);
 }
 
+/*
+ * The charger resumes once the battery falls below the recharge voltage.
+ * In the cool and warm zones the hardware lowers the float voltage, so a
+ * board can give a lower recharge voltage there, or charging would
+ * restart as soon as it ends.
+ */
+static int pmi8998_fg_update_recharge(struct pmi8998_fg_chip *chip)
+{
+	int zone, ret;
+	u8 sts;
+
+	guard(mutex)(&chip->zone_lock);
+
+	ret = pmi8998_fg_read(chip, &sts, BATT_INFO_BATT_TEMP_STS, 1);
+	if (ret)
+		return ret;
+
+	if (sts & (JEITA_TOO_HOT_STS_BIT | JEITA_HOT_STS_BIT))
+		zone = FG_ZONE_WARM;
+	else if (sts & (JEITA_TOO_COLD_STS_BIT | JEITA_COLD_STS_BIT))
+		zone = FG_ZONE_COOL;
+	else
+		zone = FG_ZONE_NORMAL;
+
+	if (zone == chip->zone)
+		return 0;
+
+	ret = pmi8998_fg_sram_write(chip, SRAM_RECHARGE_WORD,
+				    SRAM_RECHARGE_VOLT_OFFSET,
+				    &chip->recharge[zone], 1);
+	if (ret)
+		return ret;
+
+	chip->zone = zone;
+	return 0;
+}
+
 static int pmi8998_fg_configure(struct pmi8998_fg_chip *chip)
 {
 	struct power_supply_battery_info *info;
@@ -936,7 +995,8 @@ static int pmi8998_fg_configure(struct pmi8998_fg_chip *chip)
 	u32 term_ua = CHG_TERM_CURR_DEFAULT_UA;
 	u32 sys_term_ua = SYS_TERM_CURR_DEFAULT_UA;
 	u32 recharge_uv = RECHARGE_VOLT_DEFAULT_UV;
-	u8 term[SRAM_BYTES_PER_WORD], recharge, empty;
+	u32 recharge_cool_uv, recharge_warm_uv;
+	u8 term[SRAM_BYTES_PER_WORD], empty;
 	s32 cutoff, sys_term;
 	u64 chg_term;
 	u32 val;
@@ -971,6 +1031,16 @@ static int pmi8998_fg_configure(struct pmi8998_fg_chip *chip)
 				      "qcom,recharge-voltage-microvolt", &val))
 		recharge_uv = val;
 
+	/* Without zone values one recharge voltage applies at any temperature */
+	recharge_cool_uv = recharge_uv;
+	recharge_warm_uv = recharge_uv;
+	device_property_read_u32(chip->dev,
+				 "qcom,recharge-voltage-cool-microvolt",
+				 &recharge_cool_uv);
+	device_property_read_u32(chip->dev,
+				 "qcom,recharge-voltage-warm-microvolt",
+				 &recharge_warm_uv);
+
 	if (sys_term_ua > S32_MAX)
 		return dev_err_probe(chip->dev, -ERANGE,
 				     "System termination current out of range\n");
@@ -982,7 +1052,14 @@ static int pmi8998_fg_configure(struct pmi8998_fg_chip *chip)
 		return dev_err_probe(chip->dev, -ERANGE,
 				     "Battery limits out of range\n");
 
-	ret = pmi8998_fg_encode_volt_byte(recharge_uv, &recharge);
+	ret = pmi8998_fg_encode_volt_byte(recharge_uv,
+					  &chip->recharge[FG_ZONE_NORMAL]);
+	if (!ret)
+		ret = pmi8998_fg_encode_volt_byte(recharge_cool_uv,
+						  &chip->recharge[FG_ZONE_COOL]);
+	if (!ret)
+		ret = pmi8998_fg_encode_volt_byte(recharge_warm_uv,
+						  &chip->recharge[FG_ZONE_WARM]);
 	if (ret)
 		return dev_err_probe(chip->dev, ret,
 				     "Recharge voltage out of range\n");
@@ -1023,9 +1100,16 @@ static int pmi8998_fg_configure(struct pmi8998_fg_chip *chip)
 	if (ret)
 		return ret;
 
-	/* The charger resumes once the battery falls below this */
-	return pmi8998_fg_sram_write(chip, SRAM_RECHARGE_WORD,
-				     SRAM_RECHARGE_VOLT_OFFSET, &recharge, 1);
+	/* Interrupt on every 2 degrees, the downstream default */
+	ret = pmi8998_fg_masked_write(chip, BATT_INFO_BATT_TMPR_INTR,
+				      CHANGE_THOLD_MASK, BTEMP_DELTA_2K);
+	if (ret)
+		return ret;
+
+	chip->zone = -1;
+	chip->sram_configured = true;
+
+	return pmi8998_fg_update_recharge(chip);
 }
 
 static irqreturn_t pmi8998_fg_handle_soc_delta(int irq, void *data)
@@ -1035,6 +1119,15 @@ static irqreturn_t pmi8998_fg_handle_soc_delta(int irq, void *data)
 	/* Signal change in state of charge */
 	power_supply_changed(chip->batt_psy);
 	dev_dbg(chip->dev, "SOC changed");
+
+	return IRQ_HANDLED;
+}
+
+static irqreturn_t pmi8998_fg_handle_batt_temp_delta(int irq, void *data)
+{
+	struct pmi8998_fg_chip *chip = data;
+
+	pmi8998_fg_update_recharge(chip);
 
 	return IRQ_HANDLED;
 }
@@ -1061,6 +1154,10 @@ static int pmi8998_fg_notifier_call(struct notifier_block *nb, unsigned long val
 			chip->status = POWER_SUPPLY_STATUS_UNKNOWN;
 		else
 			chip->status = propval.intval;
+
+		/* Charger events also catch zone changes between interrupts */
+		if (chip->sram_configured)
+			pmi8998_fg_update_recharge(chip);
 
 		power_supply_changed(chip->batt_psy);
 
@@ -1108,6 +1205,10 @@ static int pmi8998_fg_probe(struct platform_device *pdev)
 	chip->dev = &pdev->dev;
 
 	ret = devm_mutex_init(chip->dev, &chip->sram_lock);
+	if (ret)
+		return ret;
+
+	ret = devm_mutex_init(chip->dev, &chip->zone_lock);
 	if (ret)
 		return ret;
 
@@ -1206,6 +1307,32 @@ static int pmi8998_fg_probe(struct platform_device *pdev)
 	if (ret < 0) {
 		dev_err(&pdev->dev, "Failed to request soc-delta IRQ: %d\n", ret);
 		return ret;
+	}
+
+	/* Follow the battery temperature zone for the recharge voltage */
+	if (chip->sram_configured) {
+		irq = platform_get_irq_byname_optional(pdev, "batt-temp-delta");
+		if (irq == -EPROBE_DEFER)
+			return irq;
+		if (irq > 0) {
+			ret = devm_request_threaded_irq(chip->dev, irq, NULL,
+							pmi8998_fg_handle_batt_temp_delta,
+							IRQF_ONESHOT,
+							"batt-temp-delta", chip);
+			if (ret)
+				return dev_err_probe(chip->dev, ret,
+						     "Failed to request batt-temp-delta IRQ\n");
+
+			/* A zone change must also be seen while suspended */
+			ret = devm_device_init_wakeup(chip->dev);
+			if (ret)
+				return ret;
+
+			ret = devm_pm_set_wake_irq(chip->dev, irq);
+			if (ret)
+				return dev_err_probe(chip->dev, ret,
+						     "Failed to set the wake IRQ\n");
+		}
 	}
 
 	if (chip->chg_psy) {

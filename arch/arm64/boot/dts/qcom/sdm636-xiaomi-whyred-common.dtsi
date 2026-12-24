@@ -44,6 +44,94 @@
 		charge-term-current-microamp = <200000>;
 	};
 
+	/* Depth camera analogue supply */
+	cam_avdd_2p8: cam-avdd-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_avdd_2p8";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+
+		gpio = <&tlmm 46 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		vin-supply = <&vreg_bob>;
+
+		pinctrl-0 = <&cam_avdd_en_default>;
+		pinctrl-names = "default";
+	};
+
+	/*
+	 * Depth camera core supply. The vendor kernel enables
+	 * cam_rear_dvdd_1p2 first, then this GPIO.
+	 */
+	cam_depth_dvdd: cam-depth-dvdd-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_depth_dvdd";
+
+		gpio = <&tlmm 45 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		vin-supply = <&cam_rear_dvdd_1p2>;
+
+		pinctrl-0 = <&cam_depth_dvdd_en_default>;
+		pinctrl-names = "default";
+	};
+
+	/* Front camera core supply */
+	cam_front_dvdd: cam-front-dvdd-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_front_dvdd";
+
+		gpio = <&pm660l_gpios 3 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+
+		pinctrl-0 = <&cam_front_dvdd_en_default>;
+		pinctrl-names = "default";
+	};
+
+	/* Rear and front camera analogue supply */
+	cam_rear_avdd_2p8: cam-rear-avdd-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_rear_avdd_2p8";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+
+		gpio = <&tlmm 51 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		vin-supply = <&vreg_bob>;
+
+		pinctrl-0 = <&cam_rear_avdd_en_default>;
+		pinctrl-names = "default";
+	};
+
+	/* Rear and depth camera core supply */
+	cam_rear_dvdd_1p2: cam-rear-dvdd-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_rear_dvdd_1p2";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+
+		gpio = <&pm660l_gpios 4 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		vin-supply = <&vreg_s5a_1p35>;
+
+		pinctrl-0 = <&cam_rear_dvdd_en_default>;
+		pinctrl-names = "default";
+	};
+
+	/*
+	 * Rear lens actuator supply. The vendor kernel switches it as the
+	 * CAM_VAF supply of the rear camera; its voltage is not described.
+	 */
+	cam_vaf: cam-vaf-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_vaf";
+
+		gpio = <&tlmm 50 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+
+		pinctrl-0 = <&cam_vaf_en_default>;
+		pinctrl-names = "default";
+	};
+
 	chosen {
 		#address-cells = <2>;
 		#size-cells = <2>;
@@ -319,6 +407,147 @@
 	};
 };
 
+&camss {
+	vdda-supply = <&vreg_l1a_1p225>;
+	vdd_sec-supply = <&vreg_l1b_0p925>;
+
+	status = "okay";
+
+	ports {
+		port@0 {
+			reg = <0>;
+
+			camss_csiphy0_ep: endpoint {
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&cam_rear_ep>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+
+			camss_csiphy1_ep: endpoint {
+				data-lanes = <0 1>;
+				remote-endpoint = <&cam_depth_ep>;
+			};
+		};
+
+		port@2 {
+			reg = <2>;
+
+			camss_csiphy2_ep: endpoint {
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&cam_front_ep>;
+			};
+		};
+	};
+};
+
+&cci {
+	status = "okay";
+};
+
+&cci_i2c0 {
+	/* Depth camera */
+	camera@2d {
+		compatible = "samsung,s5k5e8";
+		reg = <0x2d>;
+
+		clocks = <&mmcc CAMSS_MCLK3_CLK>;
+		assigned-clocks = <&mmcc CAMSS_MCLK3_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		reset-gpios = <&tlmm 52 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_mclk3_default &cam_depth_reset_default>;
+		pinctrl-names = "default";
+
+		vdda-supply = <&cam_avdd_2p8>;
+		vddd-supply = <&cam_depth_dvdd>;
+		vddio-supply = <&vreg_l11a_1p8>;
+
+		orientation = <1>;
+		rotation = <270>;
+
+		port {
+			cam_depth_ep: endpoint {
+				data-lanes = <1 2>;
+				link-frequencies = /bits/ 64 <418000000>;
+				remote-endpoint = <&camss_csiphy1_ep>;
+			};
+		};
+	};
+};
+
+&cci_i2c1 {
+	cam_rear_vcm: actuator@c {
+		compatible = "dongwoon,dw9714v";
+		reg = <0x0c>;
+
+		vdd-supply = <&cam_vaf>;
+	};
+
+	/* Rear camera */
+	camera@10 {
+		compatible = "sony,imx486";
+		reg = <0x10>;
+
+		clocks = <&mmcc CAMSS_MCLK0_CLK>;
+		assigned-clocks = <&mmcc CAMSS_MCLK0_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		reset-gpios = <&tlmm 48 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_mclk0_default &cam_rear_reset_default>;
+		pinctrl-names = "default";
+
+		vana-supply = <&cam_rear_avdd_2p8>;
+		vdig-supply = <&cam_rear_dvdd_1p2>;
+		vif-supply = <&vreg_l11a_1p8>;
+
+		lens-focus = <&cam_rear_vcm>;
+
+		orientation = <1>;
+		rotation = <270>;
+
+		port {
+			cam_rear_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <498000000 450000000
+							      420000000 288000000>;
+				remote-endpoint = <&camss_csiphy0_ep>;
+			};
+		};
+	};
+
+	/* Front camera */
+	camera@1a {
+		compatible = "sony,imx376";
+		reg = <0x1a>;
+
+		clocks = <&mmcc CAMSS_MCLK1_CLK>;
+		assigned-clocks = <&mmcc CAMSS_MCLK1_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		reset-gpios = <&tlmm 47 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_mclk1_default &cam_front_reset_default>;
+		pinctrl-names = "default";
+
+		vana-supply = <&cam_rear_avdd_2p8>;
+		vdig-supply = <&cam_front_dvdd>;
+		vif-supply = <&vreg_l11a_1p8>;
+
+		orientation = <0>;
+		rotation = <270>;
+
+		port {
+			cam_front_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <218250000>;
+				remote-endpoint = <&camss_csiphy2_ep>;
+			};
+		};
+	};
+};
+
 &ipa {
 	status = "okay";
 };
@@ -431,6 +660,18 @@
 };
 
 &pm660l_gpios {
+	cam_front_dvdd_en_default: cam-front-dvdd-en-default-state {
+		pins = "gpio3";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		bias-disable;
+	};
+
+	cam_rear_dvdd_en_default: cam-rear-dvdd-en-default-state {
+		pins = "gpio4";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		bias-disable;
+	};
+
 	vol_up_default: vol-up-default-state {
 		pins = "gpio7";
 		function = PMIC_GPIO_FUNC_NORMAL;
@@ -1011,6 +1252,76 @@
 
 &tlmm {
 	gpio-reserved-ranges = <8 4>;
+
+	cam_avdd_en_default: cam-avdd-en-default-state {
+		pins = "gpio46";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_depth_dvdd_en_default: cam-depth-dvdd-en-default-state {
+		pins = "gpio45";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_depth_reset_default: cam-depth-reset-default-state {
+		pins = "gpio52";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_front_reset_default: cam-front-reset-default-state {
+		pins = "gpio47";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_mclk0_default: cam-mclk0-default-state {
+		pins = "gpio32";
+		function = "cam_mclk";
+		drive-strength = <4>;
+		bias-disable;
+	};
+
+	cam_mclk1_default: cam-mclk1-default-state {
+		pins = "gpio33";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	cam_mclk3_default: cam-mclk3-default-state {
+		pins = "gpio35";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_rear_avdd_en_default: cam-rear-avdd-en-default-state {
+		pins = "gpio51";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_rear_reset_default: cam-rear-reset-default-state {
+		pins = "gpio48";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_vaf_en_default: cam-vaf-en-default-state {
+		pins = "gpio50";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
 
 	lcd_reset_active: lcd-reset-active-state {
 		function = "gpio";

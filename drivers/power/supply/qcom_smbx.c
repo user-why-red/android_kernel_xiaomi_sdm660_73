@@ -902,16 +902,19 @@ static irqreturn_t smb_handle_usb_plugin(int irq, void *data)
 
 	power_supply_changed(chip->chg_psy);
 
+	mutex_lock(&chip->lock);
+
+	/* Also on insertion: in a quick swap the removal may go unseen */
+	chip->apsd_rerun_done = false;
+
 	rc = regmap_read(chip->regmap, chip->base + INT_RT_STS, &stat);
-	if (rc < 0) {
+	if (rc < 0)
 		dev_err(chip->dev, "Couldn't read USB IRQ status: %d\n", rc);
-	} else if (!(stat & USBIN_PLUGIN_RT_STS_BIT)) {
+	else if (!(stat & USBIN_PLUGIN_RT_STS_BIT))
 		/* The next source must not start with this one's limit */
-		mutex_lock(&chip->lock);
-		chip->apsd_rerun_done = false;
 		smb_set_limit_for_source(chip, POWER_SUPPLY_USB_TYPE_SDP);
-		mutex_unlock(&chip->lock);
-	}
+
+	mutex_unlock(&chip->lock);
 
 	if (!chip->src_change_irq)
 		schedule_delayed_work(&chip->status_change_work,

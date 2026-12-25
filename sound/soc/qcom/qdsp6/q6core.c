@@ -327,15 +327,21 @@ EXPORT_SYMBOL_GPL(q6core_is_adsp_ready);
 
 static int q6core_probe(struct apr_device *adev)
 {
-	g_core = kzalloc_obj(*g_core);
-	if (!g_core)
+	struct q6core *core;
+
+	core = kzalloc_obj(*core);
+	if (!core)
 		return -ENOMEM;
 
-	dev_set_drvdata(&adev->dev, g_core);
+	dev_set_drvdata(&adev->dev, core);
 
-	mutex_init(&g_core->lock);
-	g_core->adev = adev;
-	init_waitqueue_head(&g_core->wait);
+	mutex_init(&core->lock);
+	core->adev = adev;
+	init_waitqueue_head(&core->wait);
+
+	/* Last, because q6afe may be probing already and use it */
+	smp_store_release(&g_core, core);
+
 	return 0;
 }
 

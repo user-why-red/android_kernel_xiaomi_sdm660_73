@@ -1844,7 +1844,7 @@ static int genl_bind(struct net *net, int group)
 {
 	const struct genl_family *family;
 	unsigned int id;
-	int ret = 0;
+	int ret = 1;	/* no owner */
 
 	down_read(&cb_lock);
 
@@ -1859,6 +1859,7 @@ static int genl_bind(struct net *net, int group)
 		if (i < 0 || i >= family->n_mcgrps)
 			continue;
 
+		ret = 0;
 		grp = &family->mcgrps[i];
 		if ((grp->flags & GENL_MCAST_CAP_NET_ADMIN) &&
 		    !ns_capable(net->user_ns, CAP_NET_ADMIN))

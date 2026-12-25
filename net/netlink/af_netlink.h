@@ -71,6 +71,8 @@ struct netlink_table {
 	void                    (*release)(struct sock *sk,
 					   unsigned long *groups);
 	int			registered;
+	/* Goes up when the members of a group are dropped */
+	unsigned int		mc_clear_seq;
 };
 
 extern struct netlink_table *nl_table;

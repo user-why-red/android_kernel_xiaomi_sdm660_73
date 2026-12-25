@@ -994,7 +994,8 @@ static int netlink_bind(struct socket *sock, struct sockaddr_unsized *addr,
 	struct netlink_sock *nlk = nlk_sk(sk);
 	struct sockaddr_nl *nladdr = (struct sockaddr_nl *)addr;
 	int err = 0;
-	unsigned long groups;
+	unsigned long groups, unowned;
+	unsigned int seq;
 	bool bound;
 
 	if (addr_len < sizeof(struct sockaddr_nl))
@@ -1026,17 +1027,25 @@ static int netlink_bind(struct socket *sock, struct sockaddr_unsized *addr,
 			return -EINVAL;
 	}
 
-	if (nlk->netlink_bind && groups) {
+	unowned = nlk->netlink_bind ? groups : 0;
+again:
+	seq = READ_ONCE(nl_table[sk->sk_protocol].mc_clear_seq);
+	if (unowned) {
 		int group;
 
 		/* nl_groups is a u32, so cap the maximum groups we can bind */
 		for (group = 0; group < BITS_PER_TYPE(u32); group++) {
-			if (!test_bit(group, &groups))
+			if (!test_bit(group, &unowned))
 				continue;
 			err = nlk->netlink_bind(net, group + 1);
-			if (!err)
+			if (err > 0)
 				continue;
-			netlink_undo_bind(group, groups, sk);
+			if (!err) {
+				__clear_bit(group, &unowned);
+				continue;
+			}
+			netlink_undo_bind(BITS_PER_TYPE(u32), groups & ~unowned,
+					  sk);
 			return err;
 		}
 	}
@@ -1054,6 +1063,7 @@ static int netlink_bind(struct socket *sock, struct sockaddr_unsized *addr,
 			netlink_undo_bind(BITS_PER_TYPE(u32), groups, sk);
 			return err;
 		}
+		bound = true;
 	}
 
 	if (!groups && (nlk->groups == NULL || !(u32)nlk->groups[0]))
@@ -1061,6 +1071,11 @@ static int netlink_bind(struct socket *sock, struct sockaddr_unsized *addr,
 	netlink_unlock_table();
 
 	netlink_table_grab();
+	if (unowned && nl_table[sk->sk_protocol].mc_clear_seq != seq) {
+		/* One of them may have got an owner: check again */
+		netlink_table_ungrab();
+		goto again;
+	}
 	netlink_update_subscriptions(sk, nlk->subscriptions +
 					 hweight32(groups) -
 					 hweight32(nlk->groups[0]));
@@ -1690,6 +1705,7 @@ static int netlink_setsockopt(struct socket *sock, int level, int optname,
 		break;
 	case NETLINK_ADD_MEMBERSHIP:
 	case NETLINK_DROP_MEMBERSHIP: {
+		unsigned int seq;
 		int err;
 
 		if (!netlink_allowed(sock, NL_CFG_F_NONROOT_RECV))
@@ -1699,12 +1715,19 @@ static int netlink_setsockopt(struct socket *sock, int level, int optname,
 			return err;
 		if (!val || val - 1 >= nlk->ngroups)
 			return -EINVAL;
+again:
+		seq = READ_ONCE(nl_table[sk->sk_protocol].mc_clear_seq);
 		if (optname == NETLINK_ADD_MEMBERSHIP && nlk->netlink_bind) {
 			err = nlk->netlink_bind(sock_net(sk), val);
-			if (err)
+			if (err < 0)
 				return err;
 		}
 		netlink_table_grab();
+		if (err > 0 && nl_table[sk->sk_protocol].mc_clear_seq != seq) {
+			/* The group may have got an owner: check again */
+			netlink_table_ungrab();
+			goto again;
+		}
 		netlink_update_socket_mc(nlk, val,
 					 optname == NETLINK_ADD_MEMBERSHIP);
 		netlink_table_ungrab();
@@ -2160,6 +2183,8 @@ void __netlink_clear_multicast_users(struct sock *ksk, unsigned int group)
 	struct sock *sk;
 	struct netlink_table *tbl = &nl_table[ksk->sk_protocol];
 	struct hlist_node *tmp;
+
+	WRITE_ONCE(tbl->mc_clear_seq, tbl->mc_clear_seq + 1);
 
 	sk_for_each_bound_safe(sk, tmp, &tbl->mc_list) {
 		/* bitmap predates the group, can't be a member */

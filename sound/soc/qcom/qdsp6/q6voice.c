@@ -387,13 +387,21 @@ void q6voice_set_port(struct q6voice *v, enum q6voice_path_type path,
 	else
 		p->rx_port = index;
 
-	/* A running call moves to other ports through a new CVP session */
 	rt = p->runtime;
-	if (!rt || !rt->running || !q6voice_ports_changed(p))
+	if (!rt || rt->started != 3 || !p->tx_port || !p->rx_port)
 		goto out;
 
-	q6voice_path_stop(p);
-	rt->running = false;
+	/*
+	 * A running call moves to other ports through a new CVP session.  One
+	 * that an earlier move left stopped gets another chance to start.
+	 */
+	if (rt->running) {
+		if (!q6voice_ports_changed(p))
+			goto out;
+
+		q6voice_path_stop(p);
+		rt->running = false;
+	}
 
 	ret = q6voice_path_start(p);
 	if (ret) {

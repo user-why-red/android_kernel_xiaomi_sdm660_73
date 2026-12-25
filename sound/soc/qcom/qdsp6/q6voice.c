@@ -67,6 +67,17 @@ static void q6voice_record_update(struct q6voice_path *p)
 		rt->recording = true;
 }
 
+/*
+ * The CVP session takes its ports when it is created.  A port cleared on the
+ * way to another one does not count until that one is set.
+ */
+static bool q6voice_ports_changed(struct q6voice_path *p)
+{
+	return p->tx_port && p->rx_port &&
+	       (p->tx_port != p->runtime->tx_port ||
+		p->rx_port != p->runtime->rx_port);
+}
+
 static int q6voice_path_start(struct q6voice_path *p)
 {
 	struct device *dev = p->v->dev;
@@ -95,6 +106,12 @@ static int q6voice_path_start(struct q6voice_path *p)
 	}
 
 	cvp = p->runtime->sessions[Q6VOICE_SERVICE_CVP];
+	if (cvp && q6voice_ports_changed(p)) {
+		q6voice_session_release(cvp);
+		p->runtime->sessions[Q6VOICE_SERVICE_CVP] = NULL;
+		cvp = NULL;
+	}
+
 	if (!cvp) {
 		cvp = q6cvp_session_create(p->type,
 					   q6afe_get_port_id(p->tx_port),
@@ -370,20 +387,13 @@ void q6voice_set_port(struct q6voice *v, enum q6voice_path_type path,
 	else
 		p->rx_port = index;
 
-	/*
-	 * The CVP session takes its ports when it is created, so a running
-	 * call moves to other ports through a new session.  A port cleared
-	 * on the way to another one is left alone until that one is set.
-	 */
+	/* A running call moves to other ports through a new CVP session */
 	rt = p->runtime;
-	if (!rt || !rt->running || !p->tx_port || !p->rx_port ||
-	    (p->tx_port == rt->tx_port && p->rx_port == rt->rx_port))
+	if (!rt || !rt->running || !q6voice_ports_changed(p))
 		goto out;
 
 	q6voice_path_stop(p);
 	rt->running = false;
-	q6voice_session_release(rt->sessions[Q6VOICE_SERVICE_CVP]);
-	rt->sessions[Q6VOICE_SERVICE_CVP] = NULL;
 
 	ret = q6voice_path_start(p);
 	if (ret) {

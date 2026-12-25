@@ -718,6 +718,10 @@ static int imx486_set_pad_format(struct v4l2_subdev *sd,
 	s64 hblank, vblank, exposure_max;
 	int ret;
 
+	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE &&
+	    v4l2_subdev_is_streaming(sd))
+		return -EBUSY;
+
 	mode = imx486_find_mode(imx486, fmt->format.width,
 				fmt->format.height);
 

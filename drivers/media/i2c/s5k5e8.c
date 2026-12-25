@@ -609,6 +609,10 @@ static int s5k5e8_set_pad_format(struct v4l2_subdev *sd,
 	s64 hblank, vblank, exposure_max;
 	int ret;
 
+	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE &&
+	    v4l2_subdev_is_streaming(sd))
+		return -EBUSY;
+
 	mode = s5k5e8_find_mode(s5k5e8, fmt->format.width,
 				fmt->format.height);
 

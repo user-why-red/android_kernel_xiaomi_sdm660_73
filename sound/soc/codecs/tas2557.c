@@ -1103,26 +1103,6 @@ static int tas2557_load_pll(struct tas2557_priv *tas2557, unsigned int pll_idx)
 }
 
 /*
- * tas2557_set_program - reset device and load firmware program + config
- *
- * This is the authoritative firmware-apply path.  It performs:
- *   (graceful shutdown if currently powered) -> hardware reset ->
- *   software reset -> default registers -> IRQ config ->
- *   program blocks (DSP coefficients) -> PLL block for config ->
- *   config blocks (sample-rate-specific settings)
- *
- * It does not re-power the device: callers that need the amplifier
- * running again after this call (tas2557_enable(), failsafe recovery)
- * re-apply the startup sequence themselves.
- *
- * PLL configuration comes entirely from the firmware PLL block; no manual
- * PLL register writes are performed here or anywhere else.
- *
- * Caller must hold tas2557->lock.
- *
- * @config_idx: -1 to auto-select based on current sample_rate (0 = any)
- */
-/*
  * tas2557_config_asi1 - program the ASI1 format, word length and DOUT
  * tri-state, as the TI driver does after each reset (tas2557_load_default).
  */
@@ -1153,6 +1133,26 @@ static int tas2557_config_asi1(struct tas2557_priv *tas2557)
 				       TAS2557_ASI_DOUT_TRISTATE);
 }
 
+/*
+ * tas2557_set_program - reset device and load firmware program + config
+ *
+ * This is the authoritative firmware-apply path.  It performs:
+ *   (graceful shutdown if currently powered) -> hardware reset ->
+ *   software reset -> default registers -> IRQ config ->
+ *   program blocks (DSP coefficients) -> PLL block for config ->
+ *   config blocks (sample-rate-specific settings)
+ *
+ * It does not re-power the device: callers that need the amplifier
+ * running again after this call (tas2557_enable(), failsafe recovery)
+ * re-apply the startup sequence themselves.
+ *
+ * PLL configuration comes entirely from the firmware PLL block; no manual
+ * PLL register writes are performed here or anywhere else.
+ *
+ * Caller must hold tas2557->lock.
+ *
+ * @config_idx: -1 to auto-select based on current sample_rate (0 = any)
+ */
 static int tas2557_set_program(struct tas2557_priv *tas2557,
 			       unsigned int prog_idx, int config_idx)
 {

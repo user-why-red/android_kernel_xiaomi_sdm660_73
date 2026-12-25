@@ -690,7 +690,8 @@ static int imx486_disable_streams(struct v4l2_subdev *sd,
 
 	pm_runtime_put_autosuspend(imx486->dev);
 
-	return ret;
+	/* On an error the core would take the stream as still enabled */
+	return 0;
 }
 
 static void imx486_update_pad_format(struct imx486 *imx486,

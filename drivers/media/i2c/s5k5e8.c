@@ -581,7 +581,8 @@ static int s5k5e8_disable_streams(struct v4l2_subdev *sd,
 
 	pm_runtime_put_autosuspend(s5k5e8->dev);
 
-	return ret;
+	/* On an error the core would take the stream as still enabled */
+	return 0;
 }
 
 static void s5k5e8_update_pad_format(struct s5k5e8 *s5k5e8,

@@ -790,7 +790,8 @@ static int imx376_disable_streams(struct v4l2_subdev *sd,
 
 	pm_runtime_put_autosuspend(imx376->dev);
 
-	return ret;
+	/* On an error the core would take the stream as still enabled */
+	return 0;
 }
 
 static void imx376_update_pad_format(struct imx376 *imx376,

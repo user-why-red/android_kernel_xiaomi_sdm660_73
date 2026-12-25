@@ -186,7 +186,6 @@ static void ipa_uc_cmd_completed(struct ipa *ipa)
 	}
 
 	ipa->uc_cmd_status = u32_get_bits(param, UC_CMD_COMPLETED_STATUS_FMASK);
-	ipa->uc_cmd_pending = IPA_UC_COMMAND_NO_OP;
 	complete(&ipa->uc_cmd_done);
 }
 
@@ -378,12 +377,23 @@ static void send_uc_command(struct ipa *ipa, u32 command, u32 command_param)
 static int ipa_uc_command(struct ipa *ipa, u32 command, u32 command_param)
 {
 	unsigned long timeout = msecs_to_jiffies(IPA_UC_CMD_TIMEOUT_MS);
+	u32 status = 0;
 	int ret = 0;
 
 	if (!ipa->uc_loaded)
 		return -ENODEV;
 
 	mutex_lock(&ipa->uc_cmd_lock);
+
+	/* An answer only names the command code.  After a timeout, hold back
+	 * new commands until the old one is answered, or its late answer
+	 * would be taken for theirs.
+	 */
+	if (ipa->uc_cmd_pending != IPA_UC_COMMAND_NO_OP &&
+	    !try_wait_for_completion(&ipa->uc_cmd_done)) {
+		ret = -EBUSY;
+		goto out_unlock;
+	}
 
 	reinit_completion(&ipa->uc_cmd_done);
 	ipa->uc_cmd_status = 0;
@@ -392,17 +402,21 @@ static int ipa_uc_command(struct ipa *ipa, u32 command, u32 command_param)
 	send_uc_command(ipa, command, command_param);
 
 	if (!wait_for_completion_timeout(&ipa->uc_cmd_done, timeout)) {
-		ipa->uc_cmd_pending = IPA_UC_COMMAND_NO_OP;
 		ret = -ETIMEDOUT;
-	} else if (ipa->uc_cmd_status) {
-		ret = -EIO;
+		goto out_unlock;
 	}
 
+	ipa->uc_cmd_pending = IPA_UC_COMMAND_NO_OP;
+	status = ipa->uc_cmd_status;
+	if (status)
+		ret = -EIO;
+
+out_unlock:
 	mutex_unlock(&ipa->uc_cmd_lock);
 
 	if (ret)
 		dev_err(ipa->dev, "microcontroller command %u failed: %d (status %u)\n",
-			command, ret, ipa->uc_cmd_status);
+			command, ret, status);
 
 	return ret;
 }

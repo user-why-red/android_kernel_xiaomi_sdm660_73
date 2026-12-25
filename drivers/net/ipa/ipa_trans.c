@@ -464,7 +464,9 @@ int ipa_trans_page_add(struct ipa_trans *trans, struct page *page, u32 size,
 	if (!ret)
 		return -ENOMEM;
 
-	trans->used_count++;	/* Transaction now owns the (DMA mapped) page */
+	/* Transaction now owns the (DMA mapped) page */
+	trans->sg_count = 1;
+	trans->used_count++;
 
 	return 0;
 }
@@ -473,7 +475,7 @@ int ipa_trans_page_add(struct ipa_trans *trans, struct page *page, u32 size,
 int ipa_trans_skb_add(struct ipa_trans *trans, struct sk_buff *skb)
 {
 	struct scatterlist *sg = &trans->sgl[0];
-	u32 used_count;
+	u32 sg_count;
 	int ret;
 
 	if (WARN_ON(trans->used_count))
@@ -483,14 +485,17 @@ int ipa_trans_skb_add(struct ipa_trans *trans, struct sk_buff *skb)
 	ret = skb_to_sgvec(skb, sg, 0, skb->len);
 	if (ret < 0)
 		return ret;
-	used_count = ret;
+	sg_count = ret;
 
-	ret = dma_map_sg(trans->dma_subsys->dev, sg, used_count, trans->direction);
+	ret = dma_map_sg(trans->dma_subsys->dev, sg, sg_count, trans->direction);
 	if (!ret)
 		return -ENOMEM;
 
-	/* Transaction now owns the (DMA mapped) skb */
-	trans->used_count += used_count;
+	/* Transaction now owns the (DMA mapped) skb.  Adjacent entries may
+	 * have been merged, so it can take fewer TREs than it has entries.
+	 */
+	trans->sg_count = sg_count;
+	trans->used_count = ret;
 
 	return 0;
 }
@@ -660,7 +665,7 @@ void ipa_trans_complete(struct ipa_trans *trans)
 {
 	/* If the entire SGL was mapped when added, unmap it now */
 	if (trans->direction != DMA_NONE) {
-		dma_unmap_sg(trans->dma_subsys->dev, trans->sgl, trans->used_count,
+		dma_unmap_sg(trans->dma_subsys->dev, trans->sgl, trans->sg_count,
 			     trans->direction);
 	}
 

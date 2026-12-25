@@ -37,6 +37,8 @@ struct ipa_trans_pool;
  *		(BAM transport)
  * @rsvd_count:	Number of TREs reserved for this transaction
  * @used_count:	Number of TREs *used* (could be less than rsvd_count)
+ * @sg_count:	Number of sgl[] entries mapped for DMA, needed to unmap them
+ *		(more than used_count if the mapping merged some)
  * @len:	Number of bytes sent or received by the transaction
  * @data:	Preserved but not touched by the core transaction code
  * @cmd_opcode:	Array of command opcodes (command channel only)
@@ -61,6 +63,7 @@ struct ipa_trans {
 
 	u8 rsvd_count;			/* # TREs requested */
 	u8 used_count;			/* # entries used in sgl[] */
+	u8 sg_count;			/* # entries mapped in sgl[] */
 	u32 len;			/* total # bytes across sgl[] */
 
 	union {

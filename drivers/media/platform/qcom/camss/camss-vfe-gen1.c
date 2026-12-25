@@ -11,7 +11,7 @@
 #include "camss-vfe.h"
 #include "camss-vfe-gen1.h"
 
-/* Max number of frame drop updates per frame */
+/* Number of frame drop periods to switch between */
 #define VFE_FRAME_DROP_UPDATES 2
 #define VFE_NEXT_SOF_MS 500
 
@@ -152,9 +152,17 @@ static void vfe_output_frame_drop(struct vfe_device *vfe,
 	u8 drop_period;
 	unsigned int i;
 
-	/* We need to toggle update period to be valid on next frame */
-	output->drop_update_idx++;
-	output->drop_update_idx %= VFE_FRAME_DROP_UPDATES;
+	/*
+	 * We need to toggle update period to be valid on next frame. Toggle
+	 * it only once until the hardware latches it: a second toggle would
+	 * bring back the period in use, and the hardware would go on with
+	 * the old drop pattern position, dropping frames for a whole period.
+	 */
+	if (!output->gen1.drop_update_pending) {
+		output->drop_update_idx++;
+		output->drop_update_idx %= VFE_FRAME_DROP_UPDATES;
+		output->gen1.drop_update_pending = true;
+	}
 	drop_period = VFE_FRAME_DROP_VAL + output->drop_update_idx;
 
 	for (i = 0; i < output->wm_num; i++) {
@@ -194,6 +202,7 @@ static int vfe_enable_output(struct vfe_line *line)
 	spin_lock_irqsave(&vfe->output_lock, flags);
 
 	ops->reg_update_clear(vfe, line->id);
+	output->gen1.drop_update_pending = false;
 
 	if (output->state > VFE_OUTPUT_RESERVED) {
 		dev_err(vfe->camss->dev, "Output is not in reserved state %d\n", output->state);
@@ -549,6 +558,7 @@ static void vfe_isr_reg_update(struct vfe_device *vfe, enum vfe_line_id line_id)
 	vfe->res->hw_ops->reg_update_clear(vfe, line_id);
 
 	output = &line->output;
+	output->gen1.drop_update_pending = false;
 
 	if (output->wait_reg_update) {
 		output->wait_reg_update = 0;

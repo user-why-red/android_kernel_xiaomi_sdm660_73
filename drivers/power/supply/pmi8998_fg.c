@@ -1357,9 +1357,11 @@ static int pmi8998_fg_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, chip);
 
+	/* The gauge still measures with the settings it already has */
 	ret = pmi8998_fg_configure(chip);
 	if (ret)
-		return ret;
+		dev_warn(chip->dev, "Battery limits not fully programmed: %d\n",
+			 ret);
 
 	/* Get soc-delta IRQ */
 	irq = of_irq_get_byname(pdev->dev.of_node, "soc-delta");

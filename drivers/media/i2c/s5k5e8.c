@@ -995,7 +995,7 @@ static DEFINE_RUNTIME_DEV_PM_OPS(s5k5e8_pm_ops, s5k5e8_power_off,
 				 s5k5e8_power_on, NULL);
 
 static const struct of_device_id s5k5e8_of_match[] = {
-	{ .compatible = "sony,s5k5e8" },
+	{ .compatible = "samsung,s5k5e8" },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, s5k5e8_of_match);

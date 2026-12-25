@@ -1881,6 +1881,12 @@ static int tas2557_set_tdm_slot(struct snd_soc_dai *dai,
 
 	tas2557->tdm_slot_width = slot_width;
 
+	/* TDM is off: the reset at the next power up clears the offsets */
+	if (!slot_width) {
+		tas2557->asi_offset_set = false;
+		goto out_unlock;
+	}
+
 	if (rx_slot >= 0) {
 		/* RX (playback) data-slot offset in BCLK cycles */
 		tas2557->asi_offset = rx_slot * slot_width;
@@ -1900,6 +1906,7 @@ static int tas2557_set_tdm_slot(struct snd_soc_dai *dai,
 		dev_dbg(tas2557->dev, "TDM: rx=%d tx=%d width=%d\n",
 			rx_slot, tx_slot, slot_width);
 
+out_unlock:
 	mutex_unlock(&tas2557->lock);
 	return ret;
 }

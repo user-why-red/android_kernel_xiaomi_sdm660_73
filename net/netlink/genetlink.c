@@ -541,9 +541,10 @@ static int genl_validate_assign_mc_groups(struct genl_family *family)
 					     mc_groups_longs * BITS_PER_LONG);
 	}
 
-	if (groups_allocated && err) {
-		for (i = 0; i < family->n_mcgrps; i++)
-			clear_bit(family->mcgrp_offset + i, mc_groups);
+	if (err) {
+		if (groups_allocated)
+			for (i = 0; i < family->n_mcgrps; i++)
+				clear_bit(family->mcgrp_offset + i, mc_groups);
 		return err;
 	}
 
@@ -552,10 +553,9 @@ static int genl_validate_assign_mc_groups(struct genl_family *family)
 	 * flags to check when they did.  Do not let such a membership carry
 	 * over to the group the family now owns.
 	 */
-	if (!err)
-		genl_clear_mc_users(family);
+	genl_clear_mc_users(family);
 
-	return err;
+	return 0;
 }
 
 static void genl_unregister_mc_groups(const struct genl_family *family)

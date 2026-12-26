@@ -14,6 +14,7 @@
 #include <linux/err.h>
 #include <linux/export.h>
 #include <linux/firmware/qcom/qcom_pas.h>
+#include <linux/firmware/qcom/qcom_qseecom.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/firmware/qcom/qcom_tzmem.h>
 #include <linux/init.h>
@@ -2095,11 +2096,21 @@ static int qcom_scm_find_dload_address(struct device *dev, u64 *addr)
 
 #ifdef CONFIG_QCOM_QSEECOM
 
-/* Lock for QSEECOM SCM call executions */
-static DEFINE_MUTEX(qcom_scm_qseecom_call_lock);
-
-static int __qcom_scm_qseecom_call(const struct qcom_scm_desc *desc,
-				   struct qcom_scm_qseecom_resp *res)
+/**
+ * qcom_scm_qseecom_call() - Perform a QSEECOM SCM call.
+ * @desc: SCM call descriptor.
+ * @res:  SCM call response (output).
+ *
+ * The secure world doesn't take these calls at the same time, and a call may
+ * be left unfinished: with QSEECOM_RESULT_INCOMPLETE the secure world wants a
+ * listener to do something first, and with QSEECOM_RESULT_BLOCKED_ON_LISTENER
+ * it wants a listener that is still busy. Both are up to the QSEECOM driver,
+ * the only user of these functions.
+ *
+ * Return: Zero if the call was made, negative errno otherwise.
+ */
+static int qcom_scm_qseecom_call(const struct qcom_scm_desc *desc,
+				 struct qcom_scm_qseecom_resp *res)
 {
 	struct qcom_scm_res scm_res = {};
 	int status;
@@ -2115,50 +2126,6 @@ static int __qcom_scm_qseecom_call(const struct qcom_scm_desc *desc,
 		res->resp_type, res->data);
 
 	return status;
-}
-
-/**
- * qcom_scm_qseecom_call() - Perform a QSEECOM SCM call.
- * @desc: SCM call descriptor.
- * @res:  SCM call response (output).
- *
- * Performs the QSEECOM SCM call described by @desc, returning the response in
- * @rsp.
- *
- * Return: Zero on success, nonzero on failure.
- */
-static int qcom_scm_qseecom_call(const struct qcom_scm_desc *desc,
-				 struct qcom_scm_qseecom_resp *res)
-{
-	int status;
-
-	/*
-	 * Note: Multiple QSEECOM SCM calls should not be executed same time,
-	 * so lock things here. This needs to be extended to callback/listener
-	 * handling when support for that is implemented.
-	 */
-
-	mutex_lock(&qcom_scm_qseecom_call_lock);
-	status = __qcom_scm_qseecom_call(desc, res);
-	mutex_unlock(&qcom_scm_qseecom_call_lock);
-
-	if (status) {
-		dev_err(__scm->dev, "qseecom: scm call failed with error %d\n", status);
-		return status;
-	}
-
-	/*
-	 * TODO: Handle incomplete and blocked calls:
-	 *
-	 * Incomplete and blocked calls are not supported yet. Some devices
-	 * and/or commands require those, some don't. Let's warn about them
-	 * prominently in case someone attempts to try these commands with a
-	 * device/command combination that isn't supported yet.
-	 */
-	WARN_ON(res->result == QSEECOM_RESULT_INCOMPLETE);
-	WARN_ON(res->result == QSEECOM_RESULT_BLOCKED_ON_LISTENER);
-
-	return 0;
 }
 
 /**
@@ -2245,67 +2212,6 @@ int qcom_scm_qseecom_app_get_id(const char *app_name, u32 *app_id)
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_get_id);
 
-/**
- * qcom_scm_qseecom_app_send() - Send to and receive data from a given QSEE app.
- * @app_id:   The ID of the target app.
- * @req:      Request buffer sent to the app (must be TZ memory)
- * @req_size: Size of the request buffer.
- * @rsp:      Response buffer, written to by the app (must be TZ memory)
- * @rsp_size: Size of the response buffer.
- *
- * Sends a request to the QSEE app associated with the given ID and read back
- * its response. The caller must provide two DMA memory regions, one for the
- * request and one for the response, and fill out the @req region with the
- * respective (app-specific) request data. The QSEE app reads this and returns
- * its response in the @rsp region.
- *
- * Return: Zero on success, nonzero on failure.
- */
-int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
-			      void *rsp, size_t rsp_size)
-{
-	struct qcom_scm_qseecom_resp res = {};
-	struct qcom_scm_desc desc = {};
-	phys_addr_t req_phys;
-	phys_addr_t rsp_phys;
-	int status;
-
-	req_phys = qcom_tzmem_to_phys(req);
-	rsp_phys = qcom_tzmem_to_phys(rsp);
-
-	desc.owner = QSEECOM_TZ_OWNER_TZ_APPS;
-	desc.svc = QSEECOM_TZ_SVC_APP_ID_PLACEHOLDER;
-	desc.cmd = QSEECOM_TZ_CMD_APP_SEND;
-	desc.arginfo = QCOM_SCM_ARGS(5, QCOM_SCM_VAL,
-				     QCOM_SCM_RW, QCOM_SCM_VAL,
-				     QCOM_SCM_RW, QCOM_SCM_VAL);
-	desc.args[0] = app_id;
-	desc.args[1] = req_phys;
-	desc.args[2] = req_size;
-	desc.args[3] = rsp_phys;
-	desc.args[4] = rsp_size;
-
-	status = qcom_scm_qseecom_call(&desc, &res);
-
-	if (status)
-		return status;
-
-	if (res.result != QSEECOM_RESULT_SUCCESS)
-		return -EIO;
-
-	return 0;
-}
-EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_send);
-
-/*
- * The calls below hand the response of the secure world to the caller as it
- * is, because a call may be left unfinished: with QSEECOM_RESULT_INCOMPLETE
- * the secure world wants a listener to do something first, and with
- * QSEECOM_RESULT_BLOCKED_ON_LISTENER it wants a listener that is still busy.
- * The caller has to see such a call through, and must not make two calls at
- * the same time.
- */
-
 static int qcom_scm_qseecom_load(u32 cmd, phys_addr_t image, u32 mdt_size,
 				 u32 image_size, struct qcom_scm_qseecom_resp *resp)
 {
@@ -2319,7 +2225,7 @@ static int qcom_scm_qseecom_load(u32 cmd, phys_addr_t image, u32 mdt_size,
 		.args[2] = image,
 	};
 
-	return __qcom_scm_qseecom_call(&desc, resp);
+	return qcom_scm_qseecom_call(&desc, resp);
 }
 
 /**
@@ -2373,7 +2279,7 @@ int qcom_scm_qseecom_app_shutdown(u32 app_id, struct qcom_scm_qseecom_resp *resp
 		.args[0] = app_id,
 	};
 
-	return __qcom_scm_qseecom_call(&desc, resp);
+	return qcom_scm_qseecom_call(&desc, resp);
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_shutdown);
 
@@ -2440,7 +2346,7 @@ int qcom_scm_qseecom_send(u32 app_id, phys_addr_t req, u32 req_size,
 		desc.args[6] = table_size;
 	}
 
-	return __qcom_scm_qseecom_call(&desc, resp);
+	return qcom_scm_qseecom_call(&desc, resp);
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_send);
 
@@ -2471,11 +2377,11 @@ int qcom_scm_qseecom_listener_register(u32 listener_id, phys_addr_t buf, u32 siz
 	int ret;
 
 	*sessions = true;
-	ret = __qcom_scm_qseecom_call(&desc, &resp);
+	ret = qcom_scm_qseecom_call(&desc, &resp);
 	if (ret == -EOPNOTSUPP) {
 		*sessions = false;
 		desc.cmd = QSEECOM_TZ_CMD_LISTENER_REGISTER;
-		ret = __qcom_scm_qseecom_call(&desc, &resp);
+		ret = qcom_scm_qseecom_call(&desc, &resp);
 	}
 	if (ret)
 		return ret;
@@ -2503,7 +2409,7 @@ int qcom_scm_qseecom_listener_deregister(u32 listener_id)
 	};
 	int ret;
 
-	ret = __qcom_scm_qseecom_call(&desc, &resp);
+	ret = qcom_scm_qseecom_call(&desc, &resp);
 	if (ret)
 		return ret;
 
@@ -2544,7 +2450,7 @@ int qcom_scm_qseecom_listener_respond(u32 listener_id, u32 status,
 		desc.args[3] = table_size;
 	}
 
-	return __qcom_scm_qseecom_call(&desc, resp);
+	return qcom_scm_qseecom_call(&desc, resp);
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_listener_respond);
 
@@ -2568,13 +2474,13 @@ int qcom_scm_qseecom_continue(u32 id, bool session, struct qcom_scm_qseecom_resp
 		.args[0] = id,
 	};
 
-	return __qcom_scm_qseecom_call(&desc, resp);
+	return qcom_scm_qseecom_call(&desc, resp);
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_continue);
 
 /*
- * We do not yet support re-entrant calls via the qseecom interface. To prevent
- + any potential issues with this, only allow validated machines for now.
+ * How far a secure world supports re-entrant calls can't be queried, so only
+ * allow validated machines. The match data is for those that support them.
  */
 static const struct of_device_id qcom_scm_qseecom_allowlist[] __maybe_unused = {
 	{ .compatible = "asus,vivobook-s15" },
@@ -2625,6 +2531,7 @@ static void qcom_scm_qseecom_free(void *data)
 
 static int qcom_scm_qseecom_init(struct qcom_scm *scm)
 {
+	const struct qcom_qseecom_pdata *pdata;
 	struct platform_device *qseecom_dev;
 	u32 version;
 	int ret;
@@ -2632,8 +2539,8 @@ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
 	/*
 	 * Note: We do two steps of validation here: First, we try to query the
 	 * QSEECOM version as a check to see if the interface exists on this
-	 * device. Second, we check against known good devices due to current
-	 * driver limitations (see comment in qcom_scm_qseecom_allowlist).
+	 * device. Second, we check against known good devices (see comment in
+	 * qcom_scm_qseecom_allowlist).
 	 *
 	 * Note that we deliberately do the machine check after the version
 	 * check so that we can log potentially supported devices. This should
@@ -2660,6 +2567,15 @@ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
 		return -ENOMEM;
 
 	qseecom_dev->dev.parent = scm->dev;
+
+	pdata = of_machine_get_match_data(qcom_scm_qseecom_allowlist);
+	if (pdata) {
+		ret = platform_device_add_data(qseecom_dev, pdata, sizeof(*pdata));
+		if (ret) {
+			platform_device_put(qseecom_dev);
+			return ret;
+		}
+	}
 
 	ret = platform_device_add(qseecom_dev);
 	if (ret) {

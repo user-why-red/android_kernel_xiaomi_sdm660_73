@@ -190,8 +190,6 @@ struct qcom_scm_qseecom_resp {
 #ifdef CONFIG_QCOM_QSEECOM
 
 int qcom_scm_qseecom_app_get_id(const char *app_name, u32 *app_id);
-int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
-			      void *rsp, size_t rsp_size);
 int qcom_scm_qseecom_app_start(phys_addr_t image, u32 mdt_size, u32 image_size,
 			       struct qcom_scm_qseecom_resp *resp);
 int qcom_scm_qseecom_app_shutdown(u32 app_id, struct qcom_scm_qseecom_resp *resp);
@@ -210,20 +208,6 @@ int qcom_scm_qseecom_listener_respond(u32 listener_id, u32 status,
 				      struct qcom_scm_qseecom_resp *resp);
 int qcom_scm_qseecom_continue(u32 id, bool session,
 			      struct qcom_scm_qseecom_resp *resp);
-
-#else /* CONFIG_QCOM_QSEECOM */
-
-static inline int qcom_scm_qseecom_app_get_id(const char *app_name, u32 *app_id)
-{
-	return -EINVAL;
-}
-
-static inline int qcom_scm_qseecom_app_send(u32 app_id,
-					    void *req, size_t req_size,
-					    void *rsp, size_t rsp_size)
-{
-	return -EINVAL;
-}
 
 #endif /* CONFIG_QCOM_QSEECOM */
 

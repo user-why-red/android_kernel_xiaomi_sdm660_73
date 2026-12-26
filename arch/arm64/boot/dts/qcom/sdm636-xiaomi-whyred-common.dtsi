@@ -448,6 +448,8 @@
 };
 
 &cci_i2c0 {
+	vbus-supply = <&vreg_l11a_1p8>;
+
 	/* Depth camera */
 	camera@2d {
 		compatible = "samsung,s5k5e8";
@@ -479,6 +481,8 @@
 };
 
 &cci_i2c1 {
+	vbus-supply = <&vreg_l11a_1p8>;
+
 	cam_rear_vcm: actuator@c {
 		compatible = "dongwoon,dw9714v";
 		reg = <0x0c>;

@@ -79,11 +79,6 @@ struct qcom_scm_mem_map_info {
 	__le64 mem_size;
 };
 
-enum qcom_scm_qseecom_resp_type {
-	QSEECOM_SCM_RES_APP_ID			= 0xEE01,
-	QSEECOM_SCM_RES_QSEOS_LISTENER_ID	= 0xEE02,
-};
-
 enum qcom_scm_qseecom_tz_owner {
 	QSEECOM_TZ_OWNER_SIP			= 2,
 	QSEECOM_TZ_OWNER_TZ_APPS		= 48,
@@ -2233,7 +2228,7 @@ static int qcom_scm_qseecom_load(u32 cmd, phys_addr_t image, u32 mdt_size,
  * @image:      Physical address of the image, which has to be contiguous.
  * @mdt_size:   Size of the metadata at the start of the image.
  * @image_size: Size of the whole image.
- * @resp:       Response. Its data is the ID of the app on success.
+ * @resp:       Response. Its data is the ID of the app if the type says so.
  *
  * Return: Zero if the call was made, negative errno otherwise.
  */

@@ -327,13 +327,26 @@ static int qseecom_start_app(struct qcom_qseecom *qseecom, struct qcom_qseecom_a
 	ret = qcom_scm_qseecom_app_start(image->addr, image->mdt_size, image->size, &resp);
 	if (!ret)
 		ret = qseecom_finish(qseecom, NULL, &resp);
-	if (ret) {
-		dev_err(qseecom->dev, "failed to load app %s: %d\n", app->name, ret);
-		return ret;
+	if (ret)
+		goto err;
+
+	if (resp.resp_type == QSEECOM_SCM_RES_APP_ID) {
+		app->id = resp.data;
+		return 0;
 	}
 
-	app->id = resp.data;
-	return 0;
+	/*
+	 * An app that gives up while it starts, because a listener couldn't help
+	 * it, ends in a success as well, but without an ID.
+	 */
+	ret = qcom_scm_qseecom_app_get_id(app->name, &app->id);
+	if (!ret)
+		return 0;
+	if (ret == -ENOENT)
+		ret = -EIO;
+err:
+	dev_err(qseecom->dev, "failed to load app %s: %d\n", app->name, ret);
+	return ret;
 }
 
 /**

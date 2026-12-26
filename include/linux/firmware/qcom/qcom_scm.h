@@ -174,10 +174,16 @@ enum qcom_scm_qseecom_result {
 	QSEECOM_RESULT_FAILURE			= 0xFFFFFFFF,
 };
 
+enum qcom_scm_qseecom_resp_type {
+	QSEECOM_SCM_RES_APP_ID			= 0xEE01,
+	QSEECOM_SCM_RES_QSEOS_LISTENER_ID	= 0xEE02,
+};
+
 /**
  * struct qcom_scm_qseecom_resp - QSEECOM SCM call response.
  * @result:    Result or status of the SCM call. See &enum qcom_scm_qseecom_result.
- * @resp_type: Type of the response, or the session of a call that is blocked.
+ * @resp_type: Type of the data, see &enum qcom_scm_qseecom_resp_type, or the
+ *             session of a call that is blocked.
  * @data:      Response data. The ID of an app, or of the listener that an
  *             unfinished call needs.
  */

@@ -82,6 +82,9 @@ patternProperties:
       clock-frequency:
         default: 100000
 
+      vbus-supply:
+        description: Phandle to the regulator providing power to SCL/SDA
+
 required:
   - compatible
   - clock-names

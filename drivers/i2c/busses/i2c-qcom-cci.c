@@ -11,6 +11,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/regulator/consumer.h>
 
 #define CCI_HW_VERSION				0x0
 #define CCI_RESET_CMD				0x004
@@ -471,11 +472,58 @@ static void cci_disable_clocks(struct cci *cci)
 	clk_bulk_disable_unprepare(cci->nclocks, cci->clocks);
 }
 
+static void cci_disable_vbus(struct cci *cci, int num_masters)
+{
+	while (num_masters--) {
+		if (cci->master[num_masters].adap.bus_regulator)
+			regulator_disable(cci->master[num_masters].adap.bus_regulator);
+	}
+}
+
+static int cci_enable_vbus(struct cci *cci)
+{
+	int i, ret;
+
+	for (i = 0; i < cci->data->num_masters; i++) {
+		if (!cci->master[i].adap.bus_regulator)
+			continue;
+
+		ret = regulator_enable(cci->master[i].adap.bus_regulator);
+		if (ret) {
+			cci_disable_vbus(cci, i);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
+static int cci_power_on(struct cci *cci)
+{
+	int ret;
+
+	ret = cci_enable_vbus(cci);
+	if (ret)
+		return ret;
+
+	ret = cci_enable_clocks(cci);
+	if (ret)
+		cci_disable_vbus(cci, cci->data->num_masters);
+
+	return ret;
+}
+
+static void cci_power_off(struct cci *cci)
+{
+	cci_disable_clocks(cci);
+	cci_disable_vbus(cci, cci->data->num_masters);
+}
+
 static int __maybe_unused cci_suspend_runtime(struct device *dev)
 {
 	struct cci *cci = dev_get_drvdata(dev);
 
-	cci_disable_clocks(cci);
+	cci_power_off(cci);
 	return 0;
 }
 
@@ -484,7 +532,7 @@ static int __maybe_unused cci_resume_runtime(struct device *dev)
 	struct cci *cci = dev_get_drvdata(dev);
 	int ret;
 
-	ret = cci_enable_clocks(cci);
+	ret = cci_power_on(cci);
 	if (ret)
 		return ret;
 
@@ -550,6 +598,17 @@ static int cci_probe(struct platform_device *pdev)
 		i2c_set_adapdata(&master->adap, master);
 		snprintf(master->adap.name, sizeof(master->adap.name), "Qualcomm-CCI");
 
+		master->adap.bus_regulator =
+			devm_of_regulator_get_optional(dev, child, "vbus");
+		if (IS_ERR(master->adap.bus_regulator)) {
+			ret = PTR_ERR(master->adap.bus_regulator);
+			if (ret != -ENODEV)
+				return dev_err_probe(dev, ret,
+						     "failed to get the supply of bus %u\n",
+						     idx);
+			master->adap.bus_regulator = NULL;
+		}
+
 		master->mode = I2C_MODE_STANDARD;
 		ret = of_property_read_u32(child, "clock-frequency", &val);
 		if (!ret) {
@@ -577,7 +636,7 @@ static int cci_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, -EINVAL, "not enough clocks in DT\n");
 	cci->nclocks = ret;
 
-	ret = cci_enable_clocks(cci);
+	ret = cci_power_on(cci);
 	if (ret < 0)
 		return ret;
 
@@ -585,13 +644,13 @@ static int cci_probe(struct platform_device *pdev)
 
 	ret = platform_get_irq(pdev, 0);
 	if (ret < 0)
-		goto disable_clocks;
+		goto power_off;
 	cci->irq = ret;
 
 	ret = devm_request_irq(dev, cci->irq, cci_isr, 0, dev_name(dev), cci);
 	if (ret < 0) {
 		dev_err(dev, "request_irq failed, ret: %d\n", ret);
-		goto disable_clocks;
+		goto power_off;
 	}
 
 	val = readl(cci->base + CCI_HW_VERSION);
@@ -599,12 +658,12 @@ static int cci_probe(struct platform_device *pdev)
 
 	ret = cci_reset(cci);
 	if (ret < 0)
-		goto disable_clocks;
+		goto power_off;
 
 	pm_runtime_set_autosuspend_delay(dev, MSEC_PER_SEC);
 	ret = devm_pm_runtime_set_active_enabled(dev);
 	if (ret)
-		goto disable_clocks;
+		goto power_off;
 
 	pm_runtime_use_autosuspend(dev);
 
@@ -625,12 +684,12 @@ error_i2c:
 			i2c_del_adapter(&cci->master[i].adap);
 	}
 
-	/* The clocks are up to runtime PM by now */
+	/* The power is up to runtime PM by now */
 	pm_runtime_suspend(dev);
 	return ret;
 
-disable_clocks:
-	cci_disable_clocks(cci);
+power_off:
+	cci_power_off(cci);
 
 	return ret;
 }

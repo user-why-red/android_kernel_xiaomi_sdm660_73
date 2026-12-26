@@ -20,7 +20,7 @@ properties:
 
   interrupts:
     minItems: 4
-    maxItems: 6
+    maxItems: 8
 
   interrupt-names:
     minItems: 4
@@ -31,6 +31,8 @@ properties:
       - const: usbin-icl-change
       - const: chg-state-change
       - const: usbin-src-change
+      - const: type-c-change
+      - const: otg-oc-dis-sw-sts
 
   io-channels:
     items:
@@ -50,6 +52,16 @@ properties:
 
   monitored-battery: true
 
+  connector:
+    $ref: /schemas/connector/usb-connector.yaml#
+    description:
+      Micro-USB port whose ID pin goes to the PMIC. With a port to the USB
+      controller, the charger supplies VBUS in host mode.
+    properties:
+      compatible:
+        const: usb-b-connector
+    unevaluatedProperties: false
+
 required:
   - compatible
   - reg
@@ -61,6 +73,17 @@ required:
 
 allOf:
   - $ref: power-supply.yaml#
+  - if:
+      required:
+        - connector
+    then:
+      properties:
+        compatible:
+          const: qcom,pm660-charger
+        interrupts:
+          minItems: 8
+        interrupt-names:
+          minItems: 8
 
 additionalProperties: false
 

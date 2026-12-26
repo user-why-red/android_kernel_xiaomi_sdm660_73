@@ -19,6 +19,7 @@ select:
           - qcom,msm8994-ufshc
           - qcom,msm8996-ufshc
           - qcom,qcs615-ufshc
+          - qcom,sdm660-ufshc
           - qcom,sdm845-ufshc
           - qcom,sm6115-ufshc
           - qcom,sm6125-ufshc
@@ -34,6 +35,7 @@ properties:
           - qcom,msm8994-ufshc
           - qcom,msm8996-ufshc
           - qcom,qcs615-ufshc
+          - qcom,sdm660-ufshc
           - qcom,sdm845-ufshc
           - qcom,sm6115-ufshc
           - qcom,sm6125-ufshc
@@ -126,6 +128,7 @@ allOf:
           contains:
             enum:
               - qcom,qcs615-ufshc
+              - qcom,sdm660-ufshc
               - qcom,sm6115-ufshc
               - qcom,sm6125-ufshc
     then:

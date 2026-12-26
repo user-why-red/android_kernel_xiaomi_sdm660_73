@@ -651,6 +651,18 @@
 	monitored-battery = <&battery>;
 
 	status = "okay";
+
+	connector {
+		compatible = "usb-b-connector";
+		label = "Micro-USB";
+		type = "micro";
+
+		port {
+			usb_connector: endpoint {
+				remote-endpoint = <&usb3_dwc3_hs>;
+			};
+		};
+	};
 };
 
 &pm660_fg {
@@ -1451,7 +1463,14 @@
 	maximum-speed = "high-speed";
 	phys = <&qusb2phy0>;
 	phy-names = "usb2-phy";
-	dr_mode = "peripheral";
+	dr_mode = "otg";
+	usb-role-switch;
+
+	port {
+		usb3_dwc3_hs: endpoint {
+			remote-endpoint = <&usb_connector>;
+		};
+	};
 };
 
 &venus {

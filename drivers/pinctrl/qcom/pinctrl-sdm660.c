@@ -88,6 +88,31 @@ enum {
 		.intr_detection_width = -1,		\
 	}
 
+#define UFS_RESET(pg_name, offset)			\
+	{						\
+		.grp = PINCTRL_PINGROUP(#pg_name,	\
+			pg_name##_pins,		\
+			ARRAY_SIZE(pg_name##_pins)),	\
+		.ctl_reg = offset,			\
+		.io_reg = offset + 0x4,			\
+		.intr_cfg_reg = 0,			\
+		.intr_status_reg = 0,			\
+		.tile = NORTH,				\
+		.mux_bit = -1,				\
+		.pull_bit = 3,				\
+		.drv_bit = 0,				\
+		.oe_bit = -1,				\
+		.in_bit = -1,				\
+		.out_bit = 0,				\
+		.intr_enable_bit = -1,			\
+		.intr_status_bit = -1,			\
+		.intr_target_bit = -1,			\
+		.intr_raw_status_bit = -1,		\
+		.intr_polarity_bit = -1,		\
+		.intr_detection_bit = -1,		\
+		.intr_detection_width = -1,		\
+	}
+
 static const struct pinctrl_pin_desc sdm660_pins[] = {
 	PINCTRL_PIN(0, "GPIO_0"),
 	PINCTRL_PIN(1, "GPIO_1"),
@@ -203,13 +228,14 @@ static const struct pinctrl_pin_desc sdm660_pins[] = {
 	PINCTRL_PIN(111, "GPIO_111"),
 	PINCTRL_PIN(112, "GPIO_112"),
 	PINCTRL_PIN(113, "GPIO_113"),
-	PINCTRL_PIN(114, "SDC1_CLK"),
-	PINCTRL_PIN(115, "SDC1_CMD"),
-	PINCTRL_PIN(116, "SDC1_DATA"),
-	PINCTRL_PIN(117, "SDC2_CLK"),
-	PINCTRL_PIN(118, "SDC2_CMD"),
-	PINCTRL_PIN(119, "SDC2_DATA"),
-	PINCTRL_PIN(120, "SDC1_RCLK"),
+	PINCTRL_PIN(114, "UFS_RESET"),
+	PINCTRL_PIN(115, "SDC1_CLK"),
+	PINCTRL_PIN(116, "SDC1_CMD"),
+	PINCTRL_PIN(117, "SDC1_DATA"),
+	PINCTRL_PIN(118, "SDC2_CLK"),
+	PINCTRL_PIN(119, "SDC2_CMD"),
+	PINCTRL_PIN(120, "SDC2_DATA"),
+	PINCTRL_PIN(121, "SDC1_RCLK"),
 };
 
 #define DECLARE_MSM_GPIO_PINS(pin) \
@@ -329,13 +355,14 @@ DECLARE_MSM_GPIO_PINS(111);
 DECLARE_MSM_GPIO_PINS(112);
 DECLARE_MSM_GPIO_PINS(113);
 
-static const unsigned int sdc1_clk_pins[] = { 114 };
-static const unsigned int sdc1_cmd_pins[] = { 115 };
-static const unsigned int sdc1_data_pins[] = { 116 };
-static const unsigned int sdc1_rclk_pins[] = { 120 };
-static const unsigned int sdc2_clk_pins[] = { 117 };
-static const unsigned int sdc2_cmd_pins[] = { 118 };
-static const unsigned int sdc2_data_pins[] = { 119 };
+static const unsigned int ufs_reset_pins[] = { 114 };
+static const unsigned int sdc1_clk_pins[] = { 115 };
+static const unsigned int sdc1_cmd_pins[] = { 116 };
+static const unsigned int sdc1_data_pins[] = { 117 };
+static const unsigned int sdc1_rclk_pins[] = { 121 };
+static const unsigned int sdc2_clk_pins[] = { 118 };
+static const unsigned int sdc2_cmd_pins[] = { 119 };
+static const unsigned int sdc2_data_pins[] = { 120 };
 
 enum sdm660_functions {
 	msm_mux_adsp_ext,
@@ -1388,6 +1415,7 @@ static const struct msm_pingroup sdm660_groups[] = {
 	PINGROUP(111, SOUTH, _, _, _, _, _, _, _, _, _),
 	PINGROUP(112, SOUTH, _, _, _, _, _, _, _, _, _),
 	PINGROUP(113, SOUTH, _, _, _, _, _, _, _, _, _),
+	UFS_RESET(ufs_reset, 0xa3000),
 	SDC_QDSD_PINGROUP(sdc1_clk, 0x9a000, 13, 6),
 	SDC_QDSD_PINGROUP(sdc1_cmd, 0x9a000, 11, 3),
 	SDC_QDSD_PINGROUP(sdc1_data, 0x9a000, 9, 0),
@@ -1416,7 +1444,7 @@ static const struct msm_pinctrl_soc_data sdm660_pinctrl = {
 	.nfunctions = ARRAY_SIZE(sdm660_functions),
 	.groups = sdm660_groups,
 	.ngroups = ARRAY_SIZE(sdm660_groups),
-	.ngpios = 114,
+	.ngpios = 115,
 	.tiles = sdm660_tiles,
 	.ntiles = ARRAY_SIZE(sdm660_tiles),
 	.wakeirq_map = sdm660_mpm_map,

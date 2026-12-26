@@ -1,0 +1,92 @@
+.. SPDX-License-Identifier: GPL-2.0
+
+================
+Qualcomm QSEECOM
+================
+
+Before the SM8x50 series, the secure world of Qualcomm SoCs is called through
+the QSEECOM interface. Newer ones have QTEE, see Documentation/tee/qtee.rst.
+Apps in the secure world drive fingerprint sensors, keep keys and play protected
+video, for example. The bootloader loads some of them, the others are loaded by
+the system that needs them, from images that the secure world verifies.
+
+Calls and listeners
+===================
+
+An app runs only while somebody calls it. A call carries a request and has room
+for a response, both of them in a format that only the app and its client know.
+
+Many apps need something from the normal world, most of all files and the RPMB
+partition, where they keep data that can't be rolled back. Services that provide
+this are called listeners. Each has a number, and a buffer that it shares with
+the secure world::
+
+     Client             Kernel             Secure world          Listener
+       |                  |                      |                  |
+       |---- request ---->|---- send ----------->|                  |
+       |                  |<--- incomplete ------|                  |
+       |                  |---- request ----------------------------->|
+       |                  |<--- answer ------------------------------|
+       |                  |---- respond -------->|                  |
+       |<--- response ----|<--- success ---------|                  |
+
+If the listener is serving another app at that time, the secure world returns
+"blocked on listener" instead, and the kernel continues the call when the
+listener is free. If there is no such listener, or if it goes away, the app is
+told that its request failed.
+
+A call that has been started is always finished, also if its client is killed
+meanwhile, since the app and its listener would be stuck otherwise.
+
+The driver in drivers/firmware/qcom/qcom_qseecom.c takes care of all this.
+Drivers for a certain app, such as the one for UEFI variables, use it directly.
+
+Interface for userspace
+=======================
+
+The driver in drivers/tee/qseecom registers two devices with the TEE subsystem,
+which is described in Documentation/userspace-api/tee.rst. Both of them report
+``TEE_IMPL_ID_QSEECOM``. The functions and their parameters are in
+``include/uapi/linux/tee_qseecom.h``.
+
+``/dev/tee[0-9]*`` is for clients. ``TEE_IOC_OPEN_SESSION`` opens an app by its
+name, and takes its image for the case that it isn't loaded yet. An app that was
+loaded this way is unloaded with its last session. ``TEE_IOC_INVOKE`` sends a
+request.
+
+``/dev/teepriv[0-9]*`` is for the program that provides the services. It registers
+listeners with ``TEE_IOC_INVOKE``, waits for requests with ``TEE_IOC_SUPPL_RECV``
+and answers them with ``TEE_IOC_SUPPL_SEND``. It should have a thread that waits
+for requests from the start: listeners can only be registered while no app is in
+the middle of a call, and an app may be calling the first listener by the time
+the second one is registered. The program also loads the library that apps
+are linked to, which has to be there before the first app: there is one for
+32-bit apps, usually named cmnlib, and one for 64-bit apps, usually named
+cmnlib64. On many phones the bootloader has loaded the first one already for an app
+of its own.
+
+Images come as several files, one with the extension .mdt and others with .b00,
+.b01 and so on. The secure world wants all of them in one piece, the .mdt file
+first.
+
+Shared memory
+=============
+
+Requests, responses, images and the buffers of listeners have to be in shared
+memory from ``TEE_IOC_SHM_ALLOC``.
+
+The secure world doesn't work on that memory itself. While it uses a page,
+nothing else may write to it, or it treats that as an attack and stops the whole
+system. So the driver has a second piece of memory for each allocation, which
+is contiguous and within the first 4 GiB, the part that 32-bit apps can reach.
+It copies a request there before the call, and the response back after it. The
+address of that piece doesn't change until the memory is freed. Only one call can
+use an allocation at a time, a second one waits.
+
+A message can refer to further buffers by their physical address. Userspace
+doesn't know that address. It says where the message has room for it, and the
+driver fills it in, in the copy that userspace has no access to.
+Newer versions of the secure world also get a table of these places, and refuse
+all other addresses. Older ones can't tell, and an app that takes an address from
+its request may then be led to any memory. Only trusted programs should have
+access to the devices.

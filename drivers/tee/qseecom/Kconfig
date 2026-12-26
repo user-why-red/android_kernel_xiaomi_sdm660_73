@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config QSEECOM_TEE
+	tristate "Qualcomm QSEECOM TEE support"
+	depends on QCOM_QSEECOM
+	depends on HAS_DMA
+	help
+	  This option enables access from userspace to the apps that run in the
+	  secure world of Qualcomm SoCs before the SM8x50 series, for example
+	  those for fingerprint sensors and for keys. They are called through
+	  the QSEECOM interface. Newer SoCs use QTEE, see QCOMTEE.
+
+	  It also lets userspace provide the services that these apps depend on,
+	  such as access to files and to the RPMB partition.
+
+	  To compile this driver as a module, choose M here: the module will be
+	  called qseecom_tee.

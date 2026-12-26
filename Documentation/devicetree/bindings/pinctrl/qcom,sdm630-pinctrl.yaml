@@ -36,10 +36,10 @@ properties:
 
   gpio-reserved-ranges:
     minItems: 1
-    maxItems: 57
+    maxItems: 58
 
   gpio-line-names:
-    maxItems: 114
+    maxItems: 115
 
 patternProperties:
   "-state$":
@@ -68,7 +68,7 @@ $defs:
           oneOf:
             - pattern: "^gpio([0-9]|[1-9][0-9]|10[0-9]|11[0-3])$"
             - enum: [ sdc1_clk, sdc1_cmd, sdc1_data, sdc1_rclk, sdc2_clk,
-                      sdc2_cmd, sdc2_data ]
+                      sdc2_cmd, sdc2_data, ufs_reset ]
         minItems: 1
         maxItems: 36
 

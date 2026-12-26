@@ -1027,11 +1027,16 @@ static int ath10k_hw_power_on(struct ath10k *ar)
 	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
 	int ret;
 
+	mutex_lock(&ar_snoc->power_lock);
+
+	if (ar_snoc->power_users)
+		goto out;
+
 	ath10k_dbg(ar, ATH10K_DBG_SNOC, "soc power on\n");
 
 	ret = pwrseq_enable(ar_snoc->pwrseq);
 	if (ret)
-		return ret;
+		goto unlock;
 
 	ret = regulator_bulk_enable(ar_snoc->num_vregs, ar_snoc->vregs);
 	if (ret)
@@ -1041,12 +1046,18 @@ static int ath10k_hw_power_on(struct ath10k *ar)
 	if (ret)
 		goto vreg_off;
 
-	return ret;
+out:
+	ar_snoc->power_users++;
+	mutex_unlock(&ar_snoc->power_lock);
+
+	return 0;
 
 vreg_off:
 	regulator_bulk_disable(ar_snoc->num_vregs, ar_snoc->vregs);
 pwrseq_off:
 	pwrseq_disable(ar_snoc->pwrseq);
+unlock:
+	mutex_unlock(&ar_snoc->power_lock);
 
 	return ret;
 }
@@ -1055,7 +1066,12 @@ static int ath10k_hw_power_off(struct ath10k *ar)
 {
 	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
 	int ret_seq = 0;
-	int ret_vreg;
+	int ret_vreg = 0;
+
+	mutex_lock(&ar_snoc->power_lock);
+
+	if (--ar_snoc->power_users)
+		goto unlock;
 
 	ath10k_dbg(ar, ATH10K_DBG_SNOC, "soc power off\n");
 
@@ -1065,6 +1081,9 @@ static int ath10k_hw_power_off(struct ath10k *ar)
 
 	if (ar_snoc->pwrseq)
 		ret_seq = pwrseq_disable(ar_snoc->pwrseq);
+
+unlock:
+	mutex_unlock(&ar_snoc->power_lock);
 
 	return ret_vreg ? : ret_seq;
 }
@@ -1371,11 +1390,41 @@ static void ath10k_snoc_quirks_init(struct ath10k *ar)
 		set_bit(ATH10K_SNOC_FLAG_SKIP_HOST_CAP_QUIRK, &ar_snoc->flags);
 }
 
+/* The firmware calibrates the device while it boots, and needs it powered. */
+void ath10k_snoc_fw_boot_begin(struct ath10k *ar)
+{
+	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
+	int ret;
+
+	if (test_bit(ATH10K_SNOC_FLAG_FW_BOOTING, &ar_snoc->flags))
+		return;
+
+	ret = ath10k_hw_power_on(ar);
+	if (ret) {
+		ath10k_err(ar, "failed to power on device for the firmware: %d\n",
+			   ret);
+		return;
+	}
+
+	set_bit(ATH10K_SNOC_FLAG_FW_BOOTING, &ar_snoc->flags);
+}
+
+void ath10k_snoc_fw_boot_end(struct ath10k *ar)
+{
+	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
+
+	if (test_and_clear_bit(ATH10K_SNOC_FLAG_FW_BOOTING, &ar_snoc->flags))
+		ath10k_hw_power_off(ar);
+}
+
 int ath10k_snoc_fw_indication(struct ath10k *ar, u64 type)
 {
 	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
 	struct ath10k_bus_params bus_params = {};
 	int ret;
+
+	/* Ready or down, the firmware isn't booting any more */
+	ath10k_snoc_fw_boot_end(ar);
 
 	if (test_bit(ATH10K_SNOC_FLAG_UNREGISTERING, &ar_snoc->flags))
 		return 0;
@@ -1766,6 +1815,7 @@ static int ath10k_snoc_probe(struct platform_device *pdev)
 	ar_snoc->dev = pdev;
 	platform_set_drvdata(pdev, ar);
 	ar_snoc->ar = ar;
+	mutex_init(&ar_snoc->power_lock);
 	ar_snoc->ce.bus_ops = &ath10k_snoc_bus_ops;
 	ar->ce_priv = &ar_snoc->ce;
 	msa_size = drv_data->msa_size;

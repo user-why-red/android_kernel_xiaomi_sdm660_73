@@ -51,6 +51,7 @@ enum ath10k_snoc_flags {
 	ATH10K_SNOC_FLAG_MODEM_STOPPED,
 	ATH10K_SNOC_FLAG_RECOVERY,
 	ATH10K_SNOC_FLAG_IRQ_ENABLED,
+	ATH10K_SNOC_FLAG_FW_BOOTING,
 	ATH10K_SNOC_FLAG_8BIT_HOST_CAP_QUIRK,
 	ATH10K_SNOC_FLAG_SKIP_HOST_CAP_QUIRK,
 };
@@ -82,6 +83,9 @@ struct ath10k_snoc {
 	size_t num_vregs;
 	struct clk_bulk_data *clks;
 	size_t num_clks;
+	/* Protects power_users */
+	struct mutex power_lock;
+	unsigned int power_users;
 	struct ath10k_qmi *qmi;
 	struct notifier_block nb;
 	void *notifier;
@@ -96,6 +100,8 @@ static inline struct ath10k_snoc *ath10k_snoc_priv(struct ath10k *ar)
 	return (struct ath10k_snoc *)ar->drv_priv;
 }
 
+void ath10k_snoc_fw_boot_begin(struct ath10k *ar);
+void ath10k_snoc_fw_boot_end(struct ath10k *ar);
 int ath10k_snoc_fw_indication(struct ath10k *ar, u64 type);
 void ath10k_snoc_fw_crashed_dump(struct ath10k *ar);
 

@@ -853,6 +853,8 @@ static void ath10k_qmi_event_server_arrive(struct ath10k_qmi *qmi)
 	if (ret)
 		goto err_setup_msa;
 
+	ath10k_snoc_fw_boot_begin(ar);
+
 	return;
 
 err_setup_msa:
@@ -1140,6 +1142,7 @@ int ath10k_qmi_deinit(struct ath10k *ar)
 	qmi_handle_release(&qmi->qmi_hdl);
 	cancel_work_sync(&qmi->event_work);
 	destroy_workqueue(qmi->event_wq);
+	ath10k_snoc_fw_boot_end(ar);
 	kfree(qmi);
 	ar_snoc->qmi = NULL;
 

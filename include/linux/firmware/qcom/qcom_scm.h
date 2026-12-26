@@ -167,11 +167,49 @@ int qcom_scm_shm_bridge_create(u64 pfn_and_ns_perm_flags,
 			       u64 ns_vmids, u64 *handle);
 int qcom_scm_shm_bridge_delete(u64 handle);
 
+enum qcom_scm_qseecom_result {
+	QSEECOM_RESULT_SUCCESS			= 0,
+	QSEECOM_RESULT_INCOMPLETE		= 1,
+	QSEECOM_RESULT_BLOCKED_ON_LISTENER	= 2,
+	QSEECOM_RESULT_FAILURE			= 0xFFFFFFFF,
+};
+
+/**
+ * struct qcom_scm_qseecom_resp - QSEECOM SCM call response.
+ * @result:    Result or status of the SCM call. See &enum qcom_scm_qseecom_result.
+ * @resp_type: Type of the response, or the session of a call that is blocked.
+ * @data:      Response data. The ID of an app, or of the listener that an
+ *             unfinished call needs.
+ */
+struct qcom_scm_qseecom_resp {
+	u64 result;
+	u64 resp_type;
+	u64 data;
+};
+
 #ifdef CONFIG_QCOM_QSEECOM
 
 int qcom_scm_qseecom_app_get_id(const char *app_name, u32 *app_id);
 int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
 			      void *rsp, size_t rsp_size);
+int qcom_scm_qseecom_app_start(phys_addr_t image, u32 mdt_size, u32 image_size,
+			       struct qcom_scm_qseecom_resp *resp);
+int qcom_scm_qseecom_app_shutdown(u32 app_id, struct qcom_scm_qseecom_resp *resp);
+int qcom_scm_qseecom_load_library(phys_addr_t image, u32 mdt_size, u32 image_size,
+				  struct qcom_scm_qseecom_resp *resp);
+bool qcom_scm_qseecom_has_sg_table(void);
+int qcom_scm_qseecom_send(u32 app_id, phys_addr_t req, u32 req_size,
+			  phys_addr_t rsp, u32 rsp_size,
+			  phys_addr_t table, u32 table_size,
+			  struct qcom_scm_qseecom_resp *resp);
+int qcom_scm_qseecom_listener_register(u32 listener_id, phys_addr_t buf, u32 size,
+				       bool *sessions);
+int qcom_scm_qseecom_listener_deregister(u32 listener_id);
+int qcom_scm_qseecom_listener_respond(u32 listener_id, u32 status,
+				      phys_addr_t table, u32 table_size,
+				      struct qcom_scm_qseecom_resp *resp);
+int qcom_scm_qseecom_continue(u32 id, bool session,
+			      struct qcom_scm_qseecom_resp *resp);
 
 #else /* CONFIG_QCOM_QSEECOM */
 

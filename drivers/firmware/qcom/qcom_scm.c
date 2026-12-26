@@ -78,25 +78,6 @@ struct qcom_scm_mem_map_info {
 	__le64 mem_size;
 };
 
-/**
- * struct qcom_scm_qseecom_resp - QSEECOM SCM call response.
- * @result:    Result or status of the SCM call. See &enum qcom_scm_qseecom_result.
- * @resp_type: Type of the response. See &enum qcom_scm_qseecom_resp_type.
- * @data:      Response data. The type of this data is given in @resp_type.
- */
-struct qcom_scm_qseecom_resp {
-	u64 result;
-	u64 resp_type;
-	u64 data;
-};
-
-enum qcom_scm_qseecom_result {
-	QSEECOM_RESULT_SUCCESS			= 0,
-	QSEECOM_RESULT_INCOMPLETE		= 1,
-	QSEECOM_RESULT_BLOCKED_ON_LISTENER	= 2,
-	QSEECOM_RESULT_FAILURE			= 0xFFFFFFFF,
-};
-
 enum qcom_scm_qseecom_resp_type {
 	QSEECOM_SCM_RES_APP_ID			= 0xEE01,
 	QSEECOM_SCM_RES_QSEOS_LISTENER_ID	= 0xEE02,
@@ -111,16 +92,39 @@ enum qcom_scm_qseecom_tz_owner {
 enum qcom_scm_qseecom_tz_svc {
 	QSEECOM_TZ_SVC_APP_ID_PLACEHOLDER	= 0,
 	QSEECOM_TZ_SVC_APP_MGR			= 1,
+	QSEECOM_TZ_SVC_LISTENER			= 2,
 	QSEECOM_TZ_SVC_INFO			= 6,
 };
 
 enum qcom_scm_qseecom_tz_cmd_app {
 	QSEECOM_TZ_CMD_APP_SEND			= 1,
+	QSEECOM_TZ_CMD_APP_SEND_SG		= 6,
+};
+
+enum qcom_scm_qseecom_tz_cmd_app_mgr {
+	QSEECOM_TZ_CMD_APP_START		= 1,
+	QSEECOM_TZ_CMD_APP_SHUTDOWN		= 2,
 	QSEECOM_TZ_CMD_APP_LOOKUP		= 3,
+	QSEECOM_TZ_CMD_LOAD_LIBRARY		= 7,
+};
+
+enum qcom_scm_qseecom_tz_cmd_listener {
+	QSEECOM_TZ_CMD_LISTENER_REGISTER	= 1,
+	QSEECOM_TZ_CMD_LISTENER_DEREGISTER	= 2,
+	QSEECOM_TZ_CMD_LISTENER_RESPOND		= 3,
+	QSEECOM_TZ_CMD_CONTINUE_APP		= 4,
+	QSEECOM_TZ_CMD_LISTENER_RESPOND_SG	= 5,
+	QSEECOM_TZ_CMD_LISTENER_REGISTER_V2	= 6,
+	QSEECOM_TZ_CMD_CONTINUE_SESSION		= 7,
 };
 
 enum qcom_scm_qseecom_tz_cmd_info {
 	QSEECOM_TZ_CMD_INFO_VERSION		= 3,
+};
+
+enum qcom_scm_qseecom_tz_feature {
+	QSEECOM_TZ_FEATURE_QSEE			= 10,
+	QSEECOM_TZ_FEATURE_SG_TABLE		= 15,
 };
 
 #define RSCTABLE_BUFFER_NOT_SUFFICIENT		20
@@ -2100,22 +2104,17 @@ static int __qcom_scm_qseecom_call(const struct qcom_scm_desc *desc,
 	struct qcom_scm_res scm_res = {};
 	int status;
 
-	/*
-	 * QSEECOM SCM calls should not be executed concurrently. Therefore, we
-	 * require the respective call lock to be held.
-	 */
-	lockdep_assert_held(&qcom_scm_qseecom_call_lock);
-
 	status = qcom_scm_call(__scm->dev, desc, &scm_res);
 
 	res->result = scm_res.result[0];
 	res->resp_type = scm_res.result[1];
 	res->data = scm_res.result[2];
 
-	if (status)
-		return status;
+	dev_dbg(__scm->dev, "%s: owner=%x, svc=%x, cmd=%x, status=%d, result=%lld, type=%llx, data=%llx\n",
+		__func__, desc->owner, desc->svc, desc->cmd, status, res->result,
+		res->resp_type, res->data);
 
-	return 0;
+	return status;
 }
 
 /**
@@ -2143,10 +2142,6 @@ static int qcom_scm_qseecom_call(const struct qcom_scm_desc *desc,
 	status = __qcom_scm_qseecom_call(desc, res);
 	mutex_unlock(&qcom_scm_qseecom_call_lock);
 
-	dev_dbg(__scm->dev, "%s: owner=%x, svc=%x, cmd=%x, result=%lld, type=%llx, data=%llx\n",
-		__func__, desc->owner, desc->svc, desc->cmd, res->result,
-		res->resp_type, res->data);
-
 	if (status) {
 		dev_err(__scm->dev, "qseecom: scm call failed with error %d\n", status);
 		return status;
@@ -2167,19 +2162,16 @@ static int qcom_scm_qseecom_call(const struct qcom_scm_desc *desc,
 }
 
 /**
- * qcom_scm_qseecom_get_version() - Query the QSEECOM version.
- * @version: Pointer where the QSEECOM version will be stored.
- *
- * Performs the QSEECOM SCM querying the QSEECOM version currently running in
- * the TrustZone.
+ * qcom_scm_qseecom_get_version() - Query the version of a QSEECOM feature.
+ * @feature: The feature, see &enum qcom_scm_qseecom_tz_feature.
+ * @version: Pointer where the version will be stored.
  *
  * Return: Zero on success, nonzero on failure.
  */
-static int qcom_scm_qseecom_get_version(u32 *version)
+static int qcom_scm_qseecom_get_version(u32 feature, u32 *version)
 {
 	struct qcom_scm_desc desc = {};
 	struct qcom_scm_qseecom_resp res = {};
-	u32 feature = 10;
 	int ret;
 
 	desc.owner = QSEECOM_TZ_OWNER_SIP;
@@ -2306,6 +2298,281 @@ int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_send);
 
 /*
+ * The calls below hand the response of the secure world to the caller as it
+ * is, because a call may be left unfinished: with QSEECOM_RESULT_INCOMPLETE
+ * the secure world wants a listener to do something first, and with
+ * QSEECOM_RESULT_BLOCKED_ON_LISTENER it wants a listener that is still busy.
+ * The caller has to see such a call through, and must not make two calls at
+ * the same time.
+ */
+
+static int qcom_scm_qseecom_load(u32 cmd, phys_addr_t image, u32 mdt_size,
+				 u32 image_size, struct qcom_scm_qseecom_resp *resp)
+{
+	struct qcom_scm_desc desc = {
+		.owner = QSEECOM_TZ_OWNER_QSEE_OS,
+		.svc = QSEECOM_TZ_SVC_APP_MGR,
+		.cmd = cmd,
+		.arginfo = QCOM_SCM_ARGS(3),
+		.args[0] = mdt_size,
+		.args[1] = image_size,
+		.args[2] = image,
+	};
+
+	return __qcom_scm_qseecom_call(&desc, resp);
+}
+
+/**
+ * qcom_scm_qseecom_app_start() - Load an app and start it.
+ * @image:      Physical address of the image, which has to be contiguous.
+ * @mdt_size:   Size of the metadata at the start of the image.
+ * @image_size: Size of the whole image.
+ * @resp:       Response. Its data is the ID of the app on success.
+ *
+ * Return: Zero if the call was made, negative errno otherwise.
+ */
+int qcom_scm_qseecom_app_start(phys_addr_t image, u32 mdt_size, u32 image_size,
+			       struct qcom_scm_qseecom_resp *resp)
+{
+	return qcom_scm_qseecom_load(QSEECOM_TZ_CMD_APP_START, image, mdt_size,
+				     image_size, resp);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_start);
+
+/**
+ * qcom_scm_qseecom_load_library() - Load a library that apps are linked to.
+ * @image:      Physical address of the image, which has to be contiguous.
+ * @mdt_size:   Size of the metadata at the start of the image.
+ * @image_size: Size of the whole image.
+ * @resp:       Response.
+ *
+ * Return: Zero if the call was made, negative errno otherwise.
+ */
+int qcom_scm_qseecom_load_library(phys_addr_t image, u32 mdt_size, u32 image_size,
+				  struct qcom_scm_qseecom_resp *resp)
+{
+	return qcom_scm_qseecom_load(QSEECOM_TZ_CMD_LOAD_LIBRARY, image, mdt_size,
+				     image_size, resp);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_qseecom_load_library);
+
+/**
+ * qcom_scm_qseecom_app_shutdown() - Stop an app and unload it.
+ * @app_id: ID of the app.
+ * @resp:   Response.
+ *
+ * Return: Zero if the call was made, negative errno otherwise.
+ */
+int qcom_scm_qseecom_app_shutdown(u32 app_id, struct qcom_scm_qseecom_resp *resp)
+{
+	struct qcom_scm_desc desc = {
+		.owner = QSEECOM_TZ_OWNER_QSEE_OS,
+		.svc = QSEECOM_TZ_SVC_APP_MGR,
+		.cmd = QSEECOM_TZ_CMD_APP_SHUTDOWN,
+		.arginfo = QCOM_SCM_ARGS(1),
+		.args[0] = app_id,
+	};
+
+	return __qcom_scm_qseecom_call(&desc, resp);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_shutdown);
+
+/**
+ * qcom_scm_qseecom_has_sg_table() - Check for calls that take a table.
+ *
+ * Newer versions want to be told where a message contains the addresses of
+ * further buffers, and refuse addresses that they were not told about.
+ *
+ * Return: True if requests and responses can come with such a table.
+ */
+bool qcom_scm_qseecom_has_sg_table(void)
+{
+	u32 version;
+
+	if (qcom_scm_qseecom_get_version(QSEECOM_TZ_FEATURE_SG_TABLE, &version))
+		return false;
+
+	/* 1.0.0, in the format major:10, minor:10, patch:12 */
+	return version >= BIT(22);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_qseecom_has_sg_table);
+
+/**
+ * qcom_scm_qseecom_send() - Send a request to an app.
+ * @app_id:     ID of the app.
+ * @req:        Physical address of the request.
+ * @req_size:   Size of the request.
+ * @rsp:        Physical address of the buffer for the response of the app.
+ * @rsp_size:   Size of that buffer.
+ * @table:      Physical address of the table of buffers, or 0 for a call
+ *              without one. See qcom_scm_qseecom_has_sg_table().
+ * @table_size: Size of the table.
+ * @resp:       Response of the secure world.
+ *
+ * Return: Zero if the call was made, negative errno otherwise.
+ */
+int qcom_scm_qseecom_send(u32 app_id, phys_addr_t req, u32 req_size,
+			  phys_addr_t rsp, u32 rsp_size,
+			  phys_addr_t table, u32 table_size,
+			  struct qcom_scm_qseecom_resp *resp)
+{
+	struct qcom_scm_desc desc = {
+		.owner = QSEECOM_TZ_OWNER_TZ_APPS,
+		.svc = QSEECOM_TZ_SVC_APP_ID_PLACEHOLDER,
+		.cmd = QSEECOM_TZ_CMD_APP_SEND,
+		.arginfo = QCOM_SCM_ARGS(5, QCOM_SCM_VAL,
+					 QCOM_SCM_RW, QCOM_SCM_VAL,
+					 QCOM_SCM_RW, QCOM_SCM_VAL),
+		.args[0] = app_id,
+		.args[1] = req,
+		.args[2] = req_size,
+		.args[3] = rsp,
+		.args[4] = rsp_size,
+	};
+
+	if (table) {
+		desc.cmd = QSEECOM_TZ_CMD_APP_SEND_SG;
+		desc.arginfo = QCOM_SCM_ARGS(7, QCOM_SCM_VAL,
+					     QCOM_SCM_RW, QCOM_SCM_VAL,
+					     QCOM_SCM_RW, QCOM_SCM_VAL,
+					     QCOM_SCM_RW, QCOM_SCM_VAL);
+		desc.args[5] = table;
+		desc.args[6] = table_size;
+	}
+
+	return __qcom_scm_qseecom_call(&desc, resp);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_qseecom_send);
+
+/**
+ * qcom_scm_qseecom_listener_register() - Register a listener.
+ * @listener_id: ID of the service that the listener provides.
+ * @buf:         Physical address of the buffer for requests and responses.
+ * @size:        Size of the buffer.
+ * @sessions:    Set to true if the secure world names the session of a call
+ *               that is blocked, and false if it goes by the ID of the app.
+ *               See qcom_scm_qseecom_continue().
+ *
+ * Return: Zero on success, negative errno on failure.
+ */
+int qcom_scm_qseecom_listener_register(u32 listener_id, phys_addr_t buf, u32 size,
+				       bool *sessions)
+{
+	struct qcom_scm_qseecom_resp resp = {};
+	struct qcom_scm_desc desc = {
+		.owner = QSEECOM_TZ_OWNER_QSEE_OS,
+		.svc = QSEECOM_TZ_SVC_LISTENER,
+		.cmd = QSEECOM_TZ_CMD_LISTENER_REGISTER_V2,
+		.arginfo = QCOM_SCM_ARGS(3, QCOM_SCM_VAL, QCOM_SCM_RW, QCOM_SCM_VAL),
+		.args[0] = listener_id,
+		.args[1] = buf,
+		.args[2] = size,
+	};
+	int ret;
+
+	*sessions = true;
+	ret = __qcom_scm_qseecom_call(&desc, &resp);
+	if (ret == -EOPNOTSUPP) {
+		*sessions = false;
+		desc.cmd = QSEECOM_TZ_CMD_LISTENER_REGISTER;
+		ret = __qcom_scm_qseecom_call(&desc, &resp);
+	}
+	if (ret)
+		return ret;
+
+	return resp.result == QSEECOM_RESULT_SUCCESS ? 0 : -EIO;
+}
+EXPORT_SYMBOL_GPL(qcom_scm_qseecom_listener_register);
+
+/**
+ * qcom_scm_qseecom_listener_deregister() - Deregister a listener.
+ * @listener_id: ID of the listener.
+ *
+ * Return: Zero on success, negative errno on failure. The secure world may
+ * go on using the buffer of the listener after a failure.
+ */
+int qcom_scm_qseecom_listener_deregister(u32 listener_id)
+{
+	struct qcom_scm_qseecom_resp resp = {};
+	struct qcom_scm_desc desc = {
+		.owner = QSEECOM_TZ_OWNER_QSEE_OS,
+		.svc = QSEECOM_TZ_SVC_LISTENER,
+		.cmd = QSEECOM_TZ_CMD_LISTENER_DEREGISTER,
+		.arginfo = QCOM_SCM_ARGS(1),
+		.args[0] = listener_id,
+	};
+	int ret;
+
+	ret = __qcom_scm_qseecom_call(&desc, &resp);
+	if (ret)
+		return ret;
+
+	return resp.result == QSEECOM_RESULT_SUCCESS ? 0 : -EIO;
+}
+EXPORT_SYMBOL_GPL(qcom_scm_qseecom_listener_deregister);
+
+/**
+ * qcom_scm_qseecom_listener_respond() - Finish the request of a listener.
+ * @listener_id: ID of the listener.
+ * @status:      QSEECOM_RESULT_SUCCESS if the listener has answered in its
+ *               buffer, QSEECOM_RESULT_FAILURE if it could not.
+ * @table:       Physical address of the table of buffers, or 0 for a call
+ *               without one. See qcom_scm_qseecom_has_sg_table().
+ * @table_size:  Size of the table.
+ * @resp:        Response of the call that the listener was needed for.
+ *
+ * Return: Zero if the call was made, negative errno otherwise.
+ */
+int qcom_scm_qseecom_listener_respond(u32 listener_id, u32 status,
+				      phys_addr_t table, u32 table_size,
+				      struct qcom_scm_qseecom_resp *resp)
+{
+	struct qcom_scm_desc desc = {
+		.owner = QSEECOM_TZ_OWNER_QSEE_OS,
+		.svc = QSEECOM_TZ_SVC_LISTENER,
+		.cmd = QSEECOM_TZ_CMD_LISTENER_RESPOND,
+		.arginfo = QCOM_SCM_ARGS(2),
+		.args[0] = listener_id,
+		.args[1] = status,
+	};
+
+	if (table) {
+		desc.cmd = QSEECOM_TZ_CMD_LISTENER_RESPOND_SG;
+		desc.arginfo = QCOM_SCM_ARGS(4, QCOM_SCM_VAL, QCOM_SCM_VAL,
+					     QCOM_SCM_RW, QCOM_SCM_VAL);
+		desc.args[2] = table;
+		desc.args[3] = table_size;
+	}
+
+	return __qcom_scm_qseecom_call(&desc, resp);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_qseecom_listener_respond);
+
+/**
+ * qcom_scm_qseecom_continue() - Continue a call that a busy listener blocked.
+ * @id:      The session from the response that said so, or the ID of the app.
+ * @session: True if @id is a session. Which one the secure world wants is
+ *           known from qcom_scm_qseecom_listener_register().
+ * @resp:    Response of the call that is continued.
+ *
+ * Return: Zero if the call was made, negative errno otherwise.
+ */
+int qcom_scm_qseecom_continue(u32 id, bool session, struct qcom_scm_qseecom_resp *resp)
+{
+	struct qcom_scm_desc desc = {
+		.owner = QSEECOM_TZ_OWNER_QSEE_OS,
+		.svc = QSEECOM_TZ_SVC_LISTENER,
+		.cmd = session ? QSEECOM_TZ_CMD_CONTINUE_SESSION :
+				 QSEECOM_TZ_CMD_CONTINUE_APP,
+		.arginfo = QCOM_SCM_ARGS(1),
+		.args[0] = id,
+	};
+
+	return __qcom_scm_qseecom_call(&desc, resp);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_qseecom_continue);
+
+/*
  * We do not yet support re-entrant calls via the qseecom interface. To prevent
  + any potential issues with this, only allow validated machines for now.
  */
@@ -2373,7 +2640,7 @@ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
 	 * be safe as downstream sources indicate that the version query is
 	 * neither blocking nor reentrant.
 	 */
-	ret = qcom_scm_qseecom_get_version(&version);
+	ret = qcom_scm_qseecom_get_version(QSEECOM_TZ_FEATURE_QSEE, &version);
 	if (ret)
 		return 0;
 

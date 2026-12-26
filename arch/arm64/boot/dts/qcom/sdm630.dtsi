@@ -503,6 +503,7 @@
 			#reset-cells = <1>;
 			#power-domain-cells = <1>;
 			reg = <0x00100000 0x94000>;
+			power-domains = <&rpmpd RPMPD_VDDCX>;
 
 			clock-names = "xo", "sleep_clk";
 			clocks = <&xo_board>,

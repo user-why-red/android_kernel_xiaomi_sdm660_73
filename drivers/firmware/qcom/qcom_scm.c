@@ -2478,9 +2478,14 @@ int qcom_scm_qseecom_continue(u32 id, bool session, struct qcom_scm_qseecom_resp
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_continue);
 
+static const struct qcom_qseecom_pdata qcom_scm_qseecom_reentrant __maybe_unused = {
+	.reentrant = true,
+};
+
 /*
  * How far a secure world supports re-entrant calls can't be queried, so only
- * allow validated machines. The match data is for those that support them.
+ * allow validated machines. The match data is for those that support them. A
+ * board can differ from the others with its SoC, then it has an entry of its own.
  */
 static const struct of_device_id qcom_scm_qseecom_allowlist[] __maybe_unused = {
 	{ .compatible = "asus,vivobook-s15" },
@@ -2514,10 +2519,22 @@ static const struct of_device_id qcom_scm_qseecom_allowlist[] __maybe_unused = {
 	{ .compatible = "qcom,mahua-crd" },
 	{ .compatible = "qcom,purwa-iot-evk" },
 	{ .compatible = "qcom,sc8180x-primus" },
+	{ .compatible = "qcom,sda660", .data = &qcom_scm_qseecom_reentrant },
+	{ .compatible = "qcom,sdm630", .data = &qcom_scm_qseecom_reentrant },
+	{ .compatible = "qcom,sdm636", .data = &qcom_scm_qseecom_reentrant },
+	{ .compatible = "qcom,sdm660", .data = &qcom_scm_qseecom_reentrant },
 	{ .compatible = "qcom,x1e001de-devkit" },
 	{ .compatible = "qcom,x1e80100-crd" },
 	{ .compatible = "qcom,x1e80100-qcp" },
 	{ .compatible = "qcom,x1p42100-crd" },
+	{ .compatible = "xiaomi,jasmine" },
+	{ .compatible = "xiaomi,lavender" },
+	{ .compatible = "xiaomi,lavender-boe" },
+	{ .compatible = "xiaomi,lavender-shenchao" },
+	{ .compatible = "xiaomi,lavender-tianma" },
+	{ .compatible = "xiaomi,tulip" },
+	{ .compatible = "xiaomi,whyred-shenchao" },
+	{ .compatible = "xiaomi,whyred-tianma" },
 	{ }
 };
 

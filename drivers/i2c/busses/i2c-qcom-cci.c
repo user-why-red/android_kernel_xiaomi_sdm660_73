@@ -620,11 +620,15 @@ static int cci_probe(struct platform_device *pdev)
 	return 0;
 
 error_i2c:
-
 	for (--i ; i >= 0; i--) {
 		if (cci->master[i].cci)
 			i2c_del_adapter(&cci->master[i].adap);
 	}
+
+	/* The clocks are up to runtime PM by now */
+	pm_runtime_suspend(dev);
+	return ret;
+
 disable_clocks:
 	cci_disable_clocks(cci);
 
@@ -634,14 +638,20 @@ disable_clocks:
 static void cci_remove(struct platform_device *pdev)
 {
 	struct cci *cci = platform_get_drvdata(pdev);
+	bool powered;
 	int i;
+
+	powered = pm_runtime_get_sync(&pdev->dev) >= 0;
 
 	for (i = 0; i < cci->data->num_masters; i++) {
 		if (cci->master[i].cci) {
 			i2c_del_adapter(&cci->master[i].adap);
-			cci_halt(cci, i);
+			if (powered)
+				cci_halt(cci, i);
 		}
 	}
+
+	pm_runtime_put_sync_suspend(&pdev->dev);
 }
 
 static const struct cci_data cci_v1_data = {

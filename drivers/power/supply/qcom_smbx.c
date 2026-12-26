@@ -9,6 +9,8 @@
  */
 
 #include <linux/bits.h>
+#include <linux/cleanup.h>
+#include <linux/delay.h>
 #include <linux/devm-helpers.h>
 #include <linux/iio/consumer.h>
 #include <linux/interrupt.h>
@@ -23,6 +25,7 @@
 #include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/types.h>
+#include <linux/usb/role.h>
 #include <linux/workqueue.h>
 
 /* clang-format off */
@@ -102,6 +105,18 @@
 #define USBIN_UV_RT_STS_BIT				BIT(2)
 #define USBIN_LT_3P6V_RT_STS_BIT			BIT(1)
 #define USBIN_COLLAPSE_RT_STS_BIT			BIT(0)
+
+#define OTG_STATUS					0x109
+#define BOOST_SOFTSTART_DONE_BIT			BIT(3)
+
+#define OTG_INT_RT_STS					0x110
+#define OTG_OC_DIS_SW_STS_RT_STS_BIT			BIT(2)
+
+#define CMD_OTG						0x140
+#define OTG_EN_BIT					BIT(0)
+
+#define OTG_CURRENT_LIMIT_CFG				0x152
+#define OTG_CURRENT_LIMIT_MASK				GENMASK(2, 0)
 
 #define OTG_CFG						0x153
 #define OTG_RESERVED_MASK				GENMASK(7, 6)
@@ -360,6 +375,15 @@
 /* AICL moves the input limit in steps, each raising usbin-icl-change */
 #define ICL_CHANGE_DELAY_MS				1000
 
+/* The ID pin has to be stable for this long */
+#define OTG_DEBOUNCE_MS					50
+#define OTG_WAKE_MS					1000
+#define OTG_CURRENT_MIN_UA				250000
+#define OTG_CURRENT_STEP_UA				250000
+#define OTG_CURRENT_MAX_UA				1500000
+#define OTG_SOFTSTART_POLL_US				2000
+#define OTG_SOFTSTART_TIMEOUT_US			100000
+
 /* pmi8998 registers represent current in increments of 1/40th of an amp */
 #define CURRENT_SCALE_FACTOR				25000
 #define SMB2_FLOAT_VOLTAGE_MIN_UV			3487500
@@ -393,14 +417,21 @@ struct smb_init_register {
  * @batt_info:		Battery data from DT
  * @input_limit_ua:	Highest current to draw from the USB input
  * @initial_charge_enable: Charging enable state before hardware setup
- * @lock:		Serialises the plug and source detection handlers
+ * @lock:		Serialises the plug, source and ID pin handlers and the
+ *			input suspend state
  * @status_change_work: Worker to handle plug/unplug events
  * @icl_change_work:	Worker to report the input limit once it settles
+ * @otg_work:		Worker to follow the ID pin of a micro-USB port
  * @cable_irq:		USB plugin IRQ
+ * @id_irq:		ID pin IRQ, 0 without USB host support
  * @wakeup_enabled:	If the cable IRQ will cause a wakeup
  * @src_change_irq:	The usbin-src-change IRQ reports detection results
  * @micro_usb:		The port is a micro-USB port
  * @apsd_rerun_done:	Detection was run again for this insertion
+ * @usb_host:		The ID pin is grounded, we are the USB host
+ * @boost_on:		The charger supplies VBUS
+ * @input_suspend:	The USB input was suspended through the power supply
+ * @role_sw:		Role switch of the USB controller
  * @usb_in_i_chan:	USB_IN current measurement channel
  * @usb_in_v_chan:	USB_IN voltage measurement channel
  * @chg_psy:		Charger power supply instance
@@ -417,11 +448,18 @@ struct smb_chip {
 	struct mutex lock;
 	struct delayed_work status_change_work;
 	struct delayed_work icl_change_work;
+	struct delayed_work otg_work;
 	int cable_irq;
+	int id_irq;
 	bool wakeup_enabled;
 	bool src_change_irq;
 	bool micro_usb;
 	bool apsd_rerun_done;
+	bool usb_host;
+	bool boost_on;
+	bool input_suspend;
+
+	struct usb_role_switch *role_sw;
 
 	struct iio_channel *usb_in_i_chan;
 	struct iio_channel *usb_in_v_chan;
@@ -458,16 +496,33 @@ static int smb_get_prop_usb_online(struct smb_chip *chip, int *val)
 	return 0;
 }
 
+/* The input must not draw from VBUS while the charger supplies it */
+static int smb_update_input_suspend(struct smb_chip *chip)
+{
+	bool suspend = chip->input_suspend || chip->boost_on;
+
+	lockdep_assert_held(&chip->lock);
+
+	return regmap_update_bits(chip->regmap, chip->base + USBIN_CMD_IL,
+				  USBIN_SUSPEND_BIT,
+				  suspend ? USBIN_SUSPEND_BIT : 0);
+}
+
+static int smb_set_input_suspend(struct smb_chip *chip, bool suspend)
+{
+	guard(mutex)(&chip->lock);
+
+	WRITE_ONCE(chip->input_suspend, suspend);
+
+	return smb_update_input_suspend(chip);
+}
+
 static int smb_get_prop_charge_behaviour(struct smb_chip *chip, int *val)
 {
-	unsigned int chg_en, usb_susp;
+	unsigned int chg_en;
 	int rc;
 
-	rc = regmap_read(chip->regmap, chip->base + USBIN_CMD_IL, &usb_susp);
-	if (rc < 0)
-		return rc;
-
-	if (usb_susp & USBIN_SUSPEND_BIT) {
+	if (READ_ONCE(chip->input_suspend)) {
 		*val = POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE;
 		return 0;
 	}
@@ -808,21 +863,22 @@ static int smb_get_property(struct power_supply *psy,
  */
 static int smb_set_charge_behaviour(struct smb_chip *chip, int behaviour)
 {
-	unsigned int chg_en, usb_susp;
+	unsigned int chg_en;
+	bool suspend;
 	int rc;
 
 	switch (behaviour) {
 	case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
 		chg_en = CHARGING_ENABLE_CMD_BIT;
-		usb_susp = 0;
+		suspend = false;
 		break;
 	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
 		chg_en = 0;
-		usb_susp = 0;
+		suspend = false;
 		break;
 	case POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE:
 		chg_en = 0;
-		usb_susp = USBIN_SUSPEND_BIT;
+		suspend = true;
 		break;
 	default:
 		return -EINVAL;
@@ -834,8 +890,7 @@ static int smb_set_charge_behaviour(struct smb_chip *chip, int behaviour)
 	if (rc < 0)
 		return rc;
 
-	return regmap_update_bits(chip->regmap, chip->base + USBIN_CMD_IL,
-				  USBIN_SUSPEND_BIT, usb_susp);
+	return smb_set_input_suspend(chip, suspend);
 }
 
 static int smb_set_property(struct power_supply *psy,
@@ -846,8 +901,7 @@ static int smb_set_property(struct power_supply *psy,
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_STATUS:
-		return regmap_update_bits(chip->regmap, chip->base + USBIN_CMD_IL,
-					  USBIN_SUSPEND_BIT, !val->intval);
+		return smb_set_input_suspend(chip, !val->intval);
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
 		return smb_set_current_limit(chip, val->intval);
 	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
@@ -951,6 +1005,12 @@ static irqreturn_t smb_handle_usb_source_change(int irq, void *data)
 
 	mutex_lock(&chip->lock);
 
+	/* Our own VBUS, and detection would drive the data lines in use */
+	if (chip->usb_host) {
+		mutex_unlock(&chip->lock);
+		return IRQ_HANDLED;
+	}
+
 	/*
 	 * When a micro-USB plug goes in slowly the data contacts can meet
 	 * after VBUS, and detection then misreads the source. Run it once
@@ -1019,6 +1079,173 @@ static irqreturn_t smb_handle_wdog_bark(int irq, void *data)
 			  BARK_BITE_WDOG_PET_BIT);
 	if (rc < 0)
 		dev_err(chip->dev, "Couldn't pet the dog rc=%d\n", rc);
+
+	return IRQ_HANDLED;
+}
+
+static int smb_set_boost_limit(struct smb_chip *chip, unsigned int limit_ua)
+{
+	return regmap_update_bits(chip->regmap,
+				  chip->base + OTG_CURRENT_LIMIT_CFG,
+				  OTG_CURRENT_LIMIT_MASK,
+				  (limit_ua - OTG_CURRENT_MIN_UA) /
+				  OTG_CURRENT_STEP_UA);
+}
+
+static void smb_boost_disable(struct smb_chip *chip)
+{
+	int rc;
+
+	if (!chip->boost_on)
+		return;
+
+	rc = regmap_write(chip->regmap, chip->base + CMD_OTG, 0);
+	if (rc < 0) {
+		/* Leave the input suspended, VBUS may still be ours */
+		dev_err(chip->dev, "Couldn't switch VBUS off: %d\n", rc);
+		return;
+	}
+
+	chip->boost_on = false;
+
+	rc = smb_set_boost_limit(chip, OTG_CURRENT_MIN_UA);
+	if (!rc)
+		rc = regmap_update_bits(chip->regmap,
+					chip->base + OTG_ENG_OTG_CFG,
+					ENG_BUCKBOOST_HALT1_8_MODE_BIT, 0);
+	if (!rc)
+		rc = smb_update_input_suspend(chip);
+	if (rc < 0)
+		dev_err(chip->dev, "Couldn't go back to buck mode: %d\n", rc);
+}
+
+/*
+ * PM660 has to start its boost converter at the lowest current limit. The
+ * downstream driver raises the limit step by step until the soft start
+ * completes, and only then allows the full current.
+ */
+static int smb_boost_enable(struct smb_chip *chip)
+{
+	static const unsigned int start_limits_ua[] = {
+		250000, 500000, 1000000, 1500000,
+	};
+	unsigned int stat;
+	int rc, i;
+
+	chip->boost_on = true;
+
+	rc = smb_update_input_suspend(chip);
+	if (rc < 0)
+		goto err;
+
+	rc = regmap_update_bits(chip->regmap, chip->base + OTG_ENG_OTG_CFG,
+				ENG_BUCKBOOST_HALT1_8_MODE_BIT,
+				ENG_BUCKBOOST_HALT1_8_MODE_BIT);
+	if (rc < 0)
+		goto err;
+
+	for (i = 0; i < ARRAY_SIZE(start_limits_ua); i++) {
+		rc = smb_set_boost_limit(chip, start_limits_ua[i]);
+		if (rc < 0)
+			goto err;
+
+		rc = regmap_write(chip->regmap, chip->base + CMD_OTG,
+				  OTG_EN_BIT);
+		if (rc < 0)
+			goto err;
+
+		rc = regmap_read_poll_timeout(chip->regmap,
+					      chip->base + OTG_STATUS, stat,
+					      stat & BOOST_SOFTSTART_DONE_BIT,
+					      OTG_SOFTSTART_POLL_US,
+					      OTG_SOFTSTART_TIMEOUT_US);
+		if (!rc)
+			rc = smb_set_boost_limit(chip, OTG_CURRENT_MAX_UA);
+		if (!rc)
+			return 0;
+		if (rc != -ETIMEDOUT)
+			goto err;
+
+		rc = regmap_write(chip->regmap, chip->base + CMD_OTG, 0);
+		if (rc < 0)
+			goto err;
+	}
+
+	rc = -ETIMEDOUT;
+err:
+	smb_boost_disable(chip);
+	return rc;
+}
+
+static void smb_otg_work(struct work_struct *work)
+{
+	struct smb_chip *chip = container_of(work, struct smb_chip,
+					     otg_work.work);
+	unsigned int stat;
+	bool host;
+	int rc;
+
+	rc = regmap_read(chip->regmap, chip->base + TYPE_C_STATUS_3, &stat);
+	if (rc < 0) {
+		dev_err(chip->dev, "Couldn't read the ID pin: %d\n", rc);
+		return;
+	}
+
+	host = stat & (U_USB_GND_NOVBUS_BIT | U_USB_GND_BIT);
+
+	guard(mutex)(&chip->lock);
+
+	if (host == chip->usb_host)
+		return;
+
+	chip->usb_host = host;
+
+	if (!host)
+		smb_boost_disable(chip);
+
+	rc = usb_role_switch_set_role(chip->role_sw,
+				      host ? USB_ROLE_HOST : USB_ROLE_NONE);
+	if (rc < 0)
+		dev_err(chip->dev, "Couldn't set the USB role: %d\n", rc);
+
+	if (host) {
+		/* A powered hub can do without */
+		rc = smb_boost_enable(chip);
+		if (rc < 0)
+			dev_err(chip->dev, "Couldn't supply VBUS: %d\n", rc);
+	}
+}
+
+static irqreturn_t smb_handle_id_change(int irq, void *data)
+{
+	struct smb_chip *chip = data;
+
+	pm_wakeup_event(chip->dev, OTG_WAKE_MS);
+	mod_delayed_work(system_power_efficient_wq, &chip->otg_work,
+			 msecs_to_jiffies(OTG_DEBOUNCE_MS));
+
+	return IRQ_HANDLED;
+}
+
+static irqreturn_t smb_handle_boost_overcurrent(int irq, void *data)
+{
+	struct smb_chip *chip = data;
+	unsigned int stat;
+	int rc;
+
+	guard(mutex)(&chip->lock);
+
+	rc = regmap_read(chip->regmap, chip->base + OTG_INT_RT_STS, &stat);
+	if (rc < 0) {
+		dev_err(chip->dev, "Couldn't read OTG IRQ status: %d\n", rc);
+		return IRQ_HANDLED;
+	}
+
+	/* It stays off until the adapter is plugged in again */
+	if (chip->boost_on && (stat & OTG_OC_DIS_SW_STS_RT_STS_BIT)) {
+		dev_err(chip->dev, "VBUS switched off after an overcurrent\n");
+		smb_boost_disable(chip);
+	}
 
 	return IRQ_HANDLED;
 }
@@ -1194,12 +1421,150 @@ static int smb_init_irq(struct smb_chip *chip, int *irq, const char *name,
 	return 0;
 }
 
+/*
+ * Restart the port state machine in micro-USB mode, going through Type-C mode
+ * as the downstream driver does. The delays are its delays too.
+ */
+static int smb_restart_micro_usb(struct smb_chip *chip)
+{
+	static const unsigned int modes[] = { 0, TYPE_C_OR_U_USB_BIT };
+	int rc, i;
+
+	for (i = 0; i < ARRAY_SIZE(modes); i++) {
+		rc = regmap_update_bits(chip->regmap,
+					chip->base + TYPE_C_INTRPT_ENB_SOFTWARE_CTRL,
+					TYPEC_DISABLE_CMD_BIT | UFP_EN_CMD_BIT,
+					TYPEC_DISABLE_CMD_BIT);
+		if (rc < 0)
+			return rc;
+
+		msleep(200);
+
+		rc = regmap_update_bits(chip->regmap, chip->base + TYPE_C_CFG,
+					TYPE_C_OR_U_USB_BIT, modes[i]);
+		if (rc < 0)
+			return rc;
+
+		usleep_range(10000, 11000);
+
+		rc = regmap_update_bits(chip->regmap,
+					chip->base + TYPE_C_INTRPT_ENB_SOFTWARE_CTRL,
+					TYPEC_DISABLE_CMD_BIT, 0);
+		if (rc < 0)
+			return rc;
+
+		msleep(100);
+	}
+
+	return 0;
+}
+
+static void smb_put_role_switch(void *data)
+{
+	usb_role_switch_put(data);
+}
+
+static void smb_stop_host(void *data)
+{
+	struct smb_chip *chip = data;
+
+	guard(mutex)(&chip->lock);
+
+	smb_boost_disable(chip);
+	if (chip->usb_host)
+		usb_role_switch_set_role(chip->role_sw, USB_ROLE_NONE);
+	chip->usb_host = false;
+}
+
+static int smb_get_role_switch(struct smb_chip *chip)
+{
+	struct fwnode_handle *connector;
+
+	connector = device_get_named_child_node(chip->dev, "connector");
+	if (!connector)
+		return 0;
+
+	chip->role_sw = fwnode_usb_role_switch_get(connector);
+	fwnode_handle_put(connector);
+	if (IS_ERR(chip->role_sw))
+		return dev_err_probe(chip->dev, PTR_ERR(chip->role_sw),
+				     "Couldn't get the USB role switch\n");
+	if (!chip->role_sw)
+		return 0;
+
+	return devm_add_action_or_reset(chip->dev, smb_put_role_switch,
+					chip->role_sw);
+}
+
+/* USB host mode of a micro-USB port, where the ID pin tells the role */
+static int smb_init_host(struct smb_chip *chip)
+{
+	unsigned int rid_cc;
+	int rc;
+
+	if (!chip->role_sw)
+		return 0;
+
+	rc = regmap_read(chip->regmap, chip->base + RID_CC_CONTROL_7_0,
+			 &rid_cc);
+	if (rc < 0)
+		return dev_err_probe(chip->dev, rc,
+				     "Couldn't read the connector mode\n");
+	if (!(rid_cc & EN_MICRO_USB_MODE_BIT)) {
+		dev_warn(chip->dev, "Not a micro-USB port, no USB host mode\n");
+		return 0;
+	}
+
+	rc = regmap_update_bits(chip->regmap, chip->base + DC_ENG_SSUPPLY_CFG2,
+				ENG_SSUPPLY_IVREF_OTG_SS_MASK, OTG_SS_SLOW);
+	if (rc < 0)
+		return dev_err_probe(chip->dev, rc,
+				     "Couldn't set the soft start of the boost\n");
+
+	rc = smb_set_boost_limit(chip, OTG_CURRENT_MIN_UA);
+	if (rc < 0)
+		return dev_err_probe(chip->dev, rc,
+				     "Couldn't set the limit of the boost\n");
+
+	rc = smb_restart_micro_usb(chip);
+	if (rc < 0)
+		return dev_err_probe(chip->dev, rc,
+				     "Couldn't restart the ID detection\n");
+
+	rc = devm_add_action_or_reset(chip->dev, smb_stop_host, chip);
+	if (rc)
+		return rc;
+
+	rc = devm_delayed_work_autocancel(chip->dev, &chip->otg_work,
+					  smb_otg_work);
+	if (rc)
+		return dev_err_probe(chip->dev, rc,
+				     "Failed to init OTG work\n");
+
+	rc = smb_init_irq(chip, NULL, "otg-oc-dis-sw-sts",
+			  smb_handle_boost_overcurrent);
+	if (rc < 0)
+		return rc;
+
+	rc = smb_init_irq(chip, &chip->id_irq, "type-c-change",
+			  smb_handle_id_change);
+	if (rc < 0)
+		return rc;
+
+	/* The adapter may have been there before us */
+	mod_delayed_work(system_power_efficient_wq, &chip->otg_work,
+			 msecs_to_jiffies(OTG_DEBOUNCE_MS));
+
+	return 0;
+}
+
 static int smb_probe(struct platform_device *pdev)
 {
 	struct power_supply_config supply_config = {};
 	struct power_supply_desc *desc;
 	struct smb_chip *chip;
 	unsigned int charge_enable;
+	unsigned int usbin_cmd;
 	unsigned int rid_cc;
 	unsigned int float_voltage_sel;
 	int float_voltage_uv;
@@ -1236,6 +1601,17 @@ static int smb_probe(struct platform_device *pdev)
 		return dev_err_probe(chip->dev, PTR_ERR(chip->usb_in_i_chan),
 				     "Couldn't get usbin_i IIO channel\n");
 	}
+
+	rc = smb_get_role_switch(chip);
+	if (rc < 0)
+		return rc;
+
+	rc = regmap_read(chip->regmap, chip->base + USBIN_CMD_IL, &usbin_cmd);
+	if (rc < 0)
+		return dev_err_probe(chip->dev, rc,
+				     "Couldn't read the input state\n");
+
+	chip->input_suspend = usbin_cmd & USBIN_SUSPEND_BIT;
 
 	rc = regmap_read(chip->regmap, chip->base + CHARGING_ENABLE_CMD,
 			 &charge_enable);
@@ -1415,8 +1791,45 @@ skip_float_voltage:
 	else
 		schedule_delayed_work(&chip->status_change_work, 0);
 
+	return smb_init_host(chip);
+}
+
+/* Don't feed VBUS from a phone that is off */
+static void smb_shutdown(struct platform_device *pdev)
+{
+	struct smb_chip *chip = platform_get_drvdata(pdev);
+
+	if (!chip->id_irq)
+		return;
+
+	disable_irq(chip->id_irq);
+	cancel_delayed_work_sync(&chip->otg_work);
+
+	guard(mutex)(&chip->lock);
+	smb_boost_disable(chip);
+}
+
+static int smb_suspend(struct device *dev)
+{
+	struct smb_chip *chip = dev_get_drvdata(dev);
+
+	if (chip->id_irq && device_may_wakeup(dev))
+		enable_irq_wake(chip->id_irq);
+
 	return 0;
 }
+
+static int smb_resume(struct device *dev)
+{
+	struct smb_chip *chip = dev_get_drvdata(dev);
+
+	if (chip->id_irq && device_may_wakeup(dev))
+		disable_irq_wake(chip->id_irq);
+
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(smb_pm_ops, smb_suspend, smb_resume);
 
 static const struct of_device_id smb_match_id_table[] = {
 	{ .compatible = "qcom,pmi8998-charger", .data = "pmi8998" },
@@ -1427,8 +1840,10 @@ MODULE_DEVICE_TABLE(of, smb_match_id_table);
 
 static struct platform_driver qcom_spmi_smb = {
 	.probe = smb_probe,
+	.shutdown = smb_shutdown,
 	.driver = {
 		.name = "qcom-smbx-charger",
+		.pm = pm_sleep_ptr(&smb_pm_ops),
 		.of_match_table = smb_match_id_table,
 		},
 };

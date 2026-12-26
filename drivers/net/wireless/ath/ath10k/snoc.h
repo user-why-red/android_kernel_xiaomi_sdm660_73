@@ -52,6 +52,7 @@ enum ath10k_snoc_flags {
 	ATH10K_SNOC_FLAG_RECOVERY,
 	ATH10K_SNOC_FLAG_IRQ_ENABLED,
 	ATH10K_SNOC_FLAG_FW_BOOTING,
+	ATH10K_SNOC_FLAG_STARTING,
 	ATH10K_SNOC_FLAG_8BIT_HOST_CAP_QUIRK,
 	ATH10K_SNOC_FLAG_SKIP_HOST_CAP_QUIRK,
 };
@@ -87,6 +88,8 @@ struct ath10k_snoc {
 	struct mutex power_lock;
 	unsigned int power_users;
 	struct ath10k_qmi *qmi;
+	/* Completed for as long as the firmware is ready */
+	struct completion fw_ready;
 	struct notifier_block nb;
 	void *notifier;
 	unsigned long flags;

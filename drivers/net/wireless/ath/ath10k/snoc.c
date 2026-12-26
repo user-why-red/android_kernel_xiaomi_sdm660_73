@@ -64,6 +64,9 @@ static void ath10k_snoc_htt_rx_cb(struct ath10k_ce_pipe *ce_state);
 static void ath10k_snoc_htt_htc_rx_cb(struct ath10k_ce_pipe *ce_state);
 static void ath10k_snoc_pktlog_rx_cb(struct ath10k_ce_pipe *ce_state);
 
+/* The modem needs about 5 seconds from a crash until the firmware is ready */
+#define ATH10K_SNOC_FW_READY_TIMEOUT	(10 * HZ)
+
 static const struct ath10k_snoc_drv_priv drv_priv = {
 	.hw_rev = ATH10K_HW_WCN3990,
 	.dma_mask = DMA_BIT_MASK(35),
@@ -1112,6 +1115,19 @@ static void ath10k_snoc_hif_power_down(struct ath10k *ar)
 	ath10k_hw_power_off(ar);
 }
 
+static int ath10k_snoc_wait_fw_ready(struct ath10k *ar)
+{
+	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
+	unsigned long time_left;
+
+	set_bit(ATH10K_SNOC_FLAG_STARTING, &ar_snoc->flags);
+	time_left = wait_for_completion_timeout(&ar_snoc->fw_ready,
+						ATH10K_SNOC_FW_READY_TIMEOUT);
+	clear_bit(ATH10K_SNOC_FLAG_STARTING, &ar_snoc->flags);
+
+	return time_left ? 0 : -ETIMEDOUT;
+}
+
 static int ath10k_snoc_hif_power_up(struct ath10k *ar,
 				    enum ath10k_firmware_mode fw_mode)
 {
@@ -1119,6 +1135,12 @@ static int ath10k_snoc_hif_power_up(struct ath10k *ar,
 
 	ath10k_dbg(ar, ATH10K_DBG_SNOC, "%s:WCN3990 driver state = %d\n",
 		   __func__, ar->state);
+
+	ret = ath10k_snoc_wait_fw_ready(ar);
+	if (ret) {
+		ath10k_err(ar, "firmware is not ready: %d\n", ret);
+		return ret;
+	}
 
 	ret = ath10k_hw_power_on(ar);
 	if (ret) {
@@ -1421,6 +1443,7 @@ int ath10k_snoc_fw_indication(struct ath10k *ar, u64 type)
 {
 	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
 	struct ath10k_bus_params bus_params = {};
+	bool starting;
 	int ret;
 
 	/* Ready or down, the firmware isn't booting any more */
@@ -1431,8 +1454,13 @@ int ath10k_snoc_fw_indication(struct ath10k *ar, u64 type)
 
 	switch (type) {
 	case ATH10K_QMI_EVENT_FW_READY_IND:
+		starting = test_bit(ATH10K_SNOC_FLAG_STARTING, &ar_snoc->flags);
+		complete_all(&ar_snoc->fw_ready);
+
 		if (test_bit(ATH10K_SNOC_FLAG_REGISTERED, &ar_snoc->flags)) {
-			ath10k_core_start_recovery(ar);
+			/* A start that waited for this is all it takes */
+			if (!starting)
+				ath10k_core_start_recovery(ar);
 			break;
 		}
 
@@ -1447,6 +1475,7 @@ int ath10k_snoc_fw_indication(struct ath10k *ar, u64 type)
 		set_bit(ATH10K_SNOC_FLAG_REGISTERED, &ar_snoc->flags);
 		break;
 	case ATH10K_QMI_EVENT_FW_DOWN_IND:
+		reinit_completion(&ar_snoc->fw_ready);
 		set_bit(ATH10K_SNOC_FLAG_RECOVERY, &ar_snoc->flags);
 		set_bit(ATH10K_FLAG_CRASH_FLUSH, &ar->dev_flags);
 		break;
@@ -1816,6 +1845,7 @@ static int ath10k_snoc_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, ar);
 	ar_snoc->ar = ar;
 	mutex_init(&ar_snoc->power_lock);
+	init_completion(&ar_snoc->fw_ready);
 	ar_snoc->ce.bus_ops = &ath10k_snoc_bus_ops;
 	ar->ce_priv = &ar_snoc->ce;
 	msa_size = drv_data->msa_size;

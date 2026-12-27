@@ -20,6 +20,7 @@
 #include <linux/auxiliary_bus.h>
 #include <linux/bits.h>
 #include <linux/cleanup.h>
+#include <linux/delay.h>
 #include <linux/list.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -39,6 +40,10 @@
 #define QSEECOM_SG_64BIT	BIT(30)
 #define QSEECOM_SG_OFFSET_MAX	(BIT(30) - 1)
 
+/* The SCM driver tries for about 0.6 s if the secure world is busy, then we repeat that. */
+#define QSEECOM_BUSY_RETRIES	3
+#define QSEECOM_BUSY_WAIT_MS	30
+
 /**
  * struct qseecom_sg_entry - Tells the secure world about an address in a message.
  * @index: Offset of the address in the message, and flags.
@@ -56,7 +61,8 @@ struct qseecom_sg_entry {
  * @dev:       The QSEECOM platform device.
  * @pool:      Memory for the tables that go with messages.
  * @lock:      Protects everything below, and allows one call at a time. It is
- *             released while a call waits for a listener.
+ *             released while a call waits for a listener, or for a secure world
+ *             that is busy.
  * @wait:      Woken up when a call or a listener may be able to go on.
  * @apps:      Apps that are in use, and those that could not be unloaded.
  * @listeners: Registered listeners.
@@ -112,6 +118,24 @@ struct qcom_qseecom_app {
 			     mutex_unlock(&(qseecom)->lock);			\
 			     schedule();					\
 			     mutex_lock(&(qseecom)->lock)))
+
+/*
+ * Check if a call has to be repeated because the secure world was busy. The lock
+ * is released before, since another call may need it to pass on the answer that
+ * the secure world is waiting for.
+ */
+static bool qseecom_try_again(struct qcom_qseecom *qseecom, int ret, unsigned int *retries)
+{
+	if (ret != -EBUSY || *retries == QSEECOM_BUSY_RETRIES)
+		return false;
+
+	(*retries)++;
+	mutex_unlock(&qseecom->lock);
+	msleep(QSEECOM_BUSY_WAIT_MS);
+	mutex_lock(&qseecom->lock);
+
+	return true;
+}
 
 /* Loading and unloading, and changes to listeners, need all apps at rest. */
 static bool qseecom_can_manage(struct qcom_qseecom *qseecom)
@@ -184,6 +208,7 @@ static int qseecom_serve(struct qcom_qseecom *qseecom, struct qcom_scm_qseecom_r
 {
 	struct qcom_qseecom_listener *listener;
 	u32 status = QSEECOM_RESULT_FAILURE;
+	unsigned int retries = 0;
 	phys_addr_t table = 0;
 	u32 id = resp->data;
 	int ret;
@@ -207,8 +232,11 @@ static int qseecom_serve(struct qcom_qseecom *qseecom, struct qcom_scm_qseecom_r
 	}
 
 	/* The app has to be resumed in any case, it can deal with a failure. */
-	ret = qcom_scm_qseecom_listener_respond(id, status, table,
-						table ? QSEECOM_SG_TABLE_SIZE : 0, resp);
+	do {
+		ret = qcom_scm_qseecom_listener_respond(id, status, table,
+							table ? QSEECOM_SG_TABLE_SIZE : 0,
+							resp);
+	} while (qseecom_try_again(qseecom, ret, &retries));
 	if (ret)
 		dev_err(qseecom->dev, "failed to answer for listener %#x: %d\n", id, ret);
 
@@ -227,7 +255,7 @@ static int qseecom_continue(struct qcom_qseecom *qseecom, struct qcom_qseecom_ap
 
 	if (qseecom->sessions) {
 		ret = qcom_scm_qseecom_continue(session, true, resp);
-		if (!ret || !app)
+		if (!ret || ret == -EBUSY || !app)
 			return ret;
 		/* The downstream driver tries the app then, whatever the error is. */
 	}
@@ -241,6 +269,7 @@ static int qseecom_unblock(struct qcom_qseecom *qseecom, struct qcom_qseecom_app
 {
 	struct qcom_qseecom_listener *listener;
 	u32 session = resp->resp_type;
+	unsigned int retries = 0;
 	u32 id = resp->data;
 	int ret;
 
@@ -250,10 +279,11 @@ static int qseecom_unblock(struct qcom_qseecom *qseecom, struct qcom_qseecom_app
 		return -EIO;
 	}
 
-	/* It can't be freed meanwhile, that needs all calls to be finished. */
-	qseecom_wait(qseecom, listener->state == QCOM_QSEECOM_LISTENER_IDLE);
-
-	ret = qseecom_continue(qseecom, app, session, resp);
+	do {
+		/* It can't be freed meanwhile, that needs all calls to be finished. */
+		qseecom_wait(qseecom, listener->state == QCOM_QSEECOM_LISTENER_IDLE);
+		ret = qseecom_continue(qseecom, app, session, resp);
+	} while (qseecom_try_again(qseecom, ret, &retries));
 	if (ret)
 		dev_err(qseecom->dev, "failed to continue a blocked call: %d\n", ret);
 
@@ -325,12 +355,28 @@ static struct qcom_qseecom_app *qseecom_find_app(struct qcom_qseecom *qseecom,
 	return NULL;
 }
 
+/* Ask the secure world for the ID of an app, which tells whether it is there. */
+static int qseecom_look_up_app(struct qcom_qseecom *qseecom, struct qcom_qseecom_app *app)
+{
+	unsigned int retries = 0;
+	int ret;
+
+	do {
+		ret = qcom_scm_qseecom_app_get_id(app->name, &app->id);
+	} while (qseecom_try_again(qseecom, ret, &retries));
+
+	return ret;
+}
+
 static void qseecom_stop_app(struct qcom_qseecom *qseecom, struct qcom_qseecom_app *app)
 {
 	struct qcom_scm_qseecom_resp resp = {};
+	unsigned int retries = 0;
 	int ret;
 
-	ret = qcom_scm_qseecom_app_shutdown(app->id, &resp);
+	do {
+		ret = qcom_scm_qseecom_app_shutdown(app->id, &resp);
+	} while (qseecom_try_again(qseecom, ret, &retries));
 	if (!ret)
 		ret = qseecom_finish(qseecom, NULL, &resp);
 	if (ret)
@@ -343,10 +389,11 @@ static int qseecom_start_app(struct qcom_qseecom *qseecom, struct qcom_qseecom_a
 			     const struct qcom_qseecom_image *image)
 {
 	struct qcom_scm_qseecom_resp resp = {};
+	unsigned int retries = 0;
 	int ret;
 
 	/* This also finds an app of ours that could not be unloaded. */
-	ret = qcom_scm_qseecom_app_get_id(app->name, &app->id);
+	ret = qseecom_look_up_app(qseecom, app);
 	if (ret != -ENOENT)
 		return ret;
 
@@ -354,12 +401,15 @@ static int qseecom_start_app(struct qcom_qseecom *qseecom, struct qcom_qseecom_a
 	if (!image)
 		return ret;
 
-	ret = qcom_scm_qseecom_app_start(image->addr, image->mdt_size, image->size, &resp);
+	do {
+		ret = qcom_scm_qseecom_app_start(image->addr, image->mdt_size, image->size,
+						 &resp);
+	} while (qseecom_try_again(qseecom, ret, &retries));
 	if (!ret)
 		ret = qseecom_finish(qseecom, NULL, &resp);
 	if (ret) {
 		/* Don't leave an app behind that got only half way. */
-		if (!qcom_scm_qseecom_app_get_id(app->name, &app->id)) {
+		if (!qseecom_look_up_app(qseecom, app)) {
 			app->unload = true;
 			qseecom_stop_app(qseecom, app);
 		}
@@ -376,7 +426,7 @@ static int qseecom_start_app(struct qcom_qseecom *qseecom, struct qcom_qseecom_a
 	 * An app that gives up while it starts, because a listener couldn't help
 	 * it, ends in a success as well, but without an ID.
 	 */
-	ret = qcom_scm_qseecom_app_get_id(app->name, &app->id);
+	ret = qseecom_look_up_app(qseecom, app);
 	if (!ret) {
 		app->unload = true;
 		return 0;
@@ -498,12 +548,16 @@ int qcom_qseecom_load_library(struct qcom_qseecom *qseecom,
 			      const struct qcom_qseecom_image *image)
 {
 	struct qcom_scm_qseecom_resp resp = {};
+	unsigned int retries = 0;
 	int ret;
 
 	guard(mutex)(&qseecom->lock);
 
 	qseecom_begin_managing(qseecom);
-	ret = qcom_scm_qseecom_load_library(image->addr, image->mdt_size, image->size, &resp);
+	do {
+		ret = qcom_scm_qseecom_load_library(image->addr, image->mdt_size, image->size,
+						    &resp);
+	} while (qseecom_try_again(qseecom, ret, &retries));
 	if (!ret)
 		ret = qseecom_finish(qseecom, NULL, &resp);
 	qseecom_end_managing(qseecom);
@@ -535,6 +589,7 @@ int qcom_qseecom_send(struct qcom_qseecom_app *app,
 {
 	struct qcom_qseecom *qseecom = app->qseecom;
 	struct qcom_scm_qseecom_resp resp = {};
+	unsigned int retries = 0;
 	int ret;
 
 	void *table __free(qcom_tzmem) = NULL;
@@ -551,11 +606,12 @@ int qcom_qseecom_send(struct qcom_qseecom_app *app,
 
 	guard(mutex)(&qseecom->lock);
 
-	qseecom_wait(qseecom, qseecom_can_send(qseecom, app));
-
-	ret = qcom_scm_qseecom_send(app->id, req, req_size, rsp, rsp_size,
-				    table ? qcom_tzmem_to_phys(table) : 0,
-				    table ? QSEECOM_SG_TABLE_SIZE : 0, &resp);
+	do {
+		qseecom_wait(qseecom, qseecom_can_send(qseecom, app));
+		ret = qcom_scm_qseecom_send(app->id, req, req_size, rsp, rsp_size,
+					    table ? qcom_tzmem_to_phys(table) : 0,
+					    table ? QSEECOM_SG_TABLE_SIZE : 0, &resp);
+	} while (qseecom_try_again(qseecom, ret, &retries));
 	if (ret) {
 		dev_err(qseecom->dev, "failed to call app %s: %d\n", app->name, ret);
 		return ret;
@@ -576,6 +632,7 @@ EXPORT_SYMBOL_GPL(qcom_qseecom_send);
 int qcom_qseecom_listener_register(struct qcom_qseecom *qseecom,
 				   struct qcom_qseecom_listener *listener)
 {
+	unsigned int retries = 0;
 	int ret;
 
 	listener->state = QCOM_QSEECOM_LISTENER_IDLE;
@@ -593,19 +650,23 @@ int qcom_qseecom_listener_register(struct qcom_qseecom *qseecom,
 	/* A service that is being restarted may not have left completely. */
 	qseecom_wait(qseecom, qseecom_can_manage(qseecom) &&
 			      !qseecom_is_leaving(qseecom, listener->id));
-
-	if (qseecom_find_listener(qseecom, listener->id))
-		ret = -EBUSY;
-	else
-		ret = qcom_scm_qseecom_listener_register(listener->id, listener->addr,
-							 listener->size, &qseecom->sessions);
-	if (ret) {
+	if (qseecom_find_listener(qseecom, listener->id)) {
 		qseecom_free_table(listener);
-		return ret;
+		return -EBUSY;
 	}
 
-	list_add_tail(&listener->node, &qseecom->listeners);
-	return 0;
+	qseecom_begin_managing(qseecom);
+	do {
+		ret = qcom_scm_qseecom_listener_register(listener->id, listener->addr,
+							 listener->size, &qseecom->sessions);
+	} while (qseecom_try_again(qseecom, ret, &retries));
+	if (ret)
+		qseecom_free_table(listener);
+	else
+		list_add_tail(&listener->node, &qseecom->listeners);
+	qseecom_end_managing(qseecom);
+
+	return ret;
 }
 EXPORT_SYMBOL_GPL(qcom_qseecom_listener_register);
 
@@ -644,22 +705,25 @@ EXPORT_SYMBOL_GPL(qcom_qseecom_listener_stop);
 int qcom_qseecom_listener_unregister(struct qcom_qseecom *qseecom,
 				     struct qcom_qseecom_listener *listener)
 {
+	unsigned int retries = 0;
 	int ret;
 
 	guard(mutex)(&qseecom->lock);
 
 	listener->gone = true;
 	wake_up_all(&qseecom->wait);
-	qseecom_wait(qseecom, qseecom_can_manage(qseecom));
 
-	ret = qcom_scm_qseecom_listener_deregister(listener->id);
+	qseecom_begin_managing(qseecom);
+	do {
+		ret = qcom_scm_qseecom_listener_deregister(listener->id);
+	} while (qseecom_try_again(qseecom, ret, &retries));
 	if (ret)
 		dev_err(qseecom->dev, "failed to deregister listener %#x: %d\n",
 			listener->id, ret);
 
 	list_del(&listener->node);
 	qseecom_free_table(listener);
-	wake_up_all(&qseecom->wait);
+	qseecom_end_managing(qseecom);
 
 	return ret;
 }

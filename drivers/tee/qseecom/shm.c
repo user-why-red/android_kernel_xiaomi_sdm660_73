@@ -213,6 +213,12 @@ void qseecom_tee_mem_put(struct qseecom_tee_mem *mem)
 	mem->secure = NULL;
 }
 
+/* Check if two pieces have a byte of the same shared memory in common. */
+bool qseecom_tee_mem_overlaps(const struct qseecom_tee_mem *a, const struct qseecom_tee_mem *b)
+{
+	return a->shm == b->shm && a->offs < b->offs + b->size && b->offs < a->offs + a->size;
+}
+
 /**
  * qseecom_tee_mem_try_claim() - Claim memory before the secure world gets it.
  * @qt:       The driver.

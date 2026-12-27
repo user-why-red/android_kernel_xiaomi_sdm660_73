@@ -177,10 +177,13 @@ void qseecom_tee_call_get_image(struct qseecom_tee_call *call,
 	image->size = mem->size;
 }
 
-/* Check and note where a message has the address of a buffer. */
-int qseecom_tee_set_ref(struct qcom_qseecom_buf *ref, size_t msg_size, u64 offset,
-			u64 width, const struct qseecom_tee_mem *mem)
+/* Check and note where a message has the address of its buffer number @num. */
+int qseecom_tee_set_ref(struct qcom_qseecom_buf *refs, unsigned int num, size_t msg_size,
+			u64 offset, u64 width, const struct qseecom_tee_mem *mem)
 {
+	unsigned int i;
+	u32 end;
+
 	if (width != sizeof(u32) && width != sizeof(u64))
 		return -EINVAL;
 	if (msg_size < width || offset > msg_size - width)
@@ -188,9 +191,16 @@ int qseecom_tee_set_ref(struct qcom_qseecom_buf *ref, size_t msg_size, u64 offse
 	if (width == sizeof(u32) && qseecom_tee_mem_pa(mem) + mem->size - 1 > U32_MAX)
 		return -ERANGE;
 
-	ref->offset = offset;
-	ref->size = mem->size;
-	ref->is_64 = width == sizeof(u64);
+	/* Two that overlap would make up an address that isn't of any buffer. */
+	for (i = 0; i < num; i++) {
+		end = refs[i].offset + (refs[i].is_64 ? sizeof(u64) : sizeof(u32));
+		if (offset < end && refs[i].offset < offset + width)
+			return -EINVAL;
+	}
+
+	refs[num].offset = offset;
+	refs[num].size = mem->size;
+	refs[num].is_64 = width == sizeof(u64);
 
 	return 0;
 }
@@ -327,6 +337,7 @@ static int qseecom_tee_do_send(struct qseecom_tee_call *call)
 static int qseecom_tee_set_bufs(struct qseecom_tee_call *call, const struct tee_param *param,
 				unsigned int num_bufs)
 {
+	const struct qseecom_tee_mem *req = &call->mems[QSEECOM_TEE_MEM_REQ];
 	struct qseecom_tee_mem *bufs = &call->mems[QSEECOM_TEE_MEM_BUFS];
 	unsigned int i;
 	int ret;
@@ -340,8 +351,12 @@ static int qseecom_tee_set_bufs(struct qseecom_tee_call *call, const struct tee_
 		if (ret)
 			return ret;
 
-		ret = qseecom_tee_set_ref(&call->refs[i], call->mems[QSEECOM_TEE_MEM_REQ].size,
-					  param[1].u.value.a, param[1].u.value.b, &bufs[i]);
+		/* An app that fills the buffer must not change an address with that. */
+		if (qseecom_tee_mem_overlaps(&bufs[i], req))
+			return -EINVAL;
+
+		ret = qseecom_tee_set_ref(call->refs, i, req->size, param[1].u.value.a,
+					  param[1].u.value.b, &bufs[i]);
 		if (ret)
 			return ret;
 	}

@@ -114,8 +114,8 @@ int qseecom_tee_call_set_image(struct qseecom_tee_call *call,
 void qseecom_tee_call_get_image(struct qseecom_tee_call *call,
 				struct qcom_qseecom_image *image);
 
-int qseecom_tee_set_ref(struct qcom_qseecom_buf *ref, size_t msg_size, u64 offset,
-			u64 width, const struct qseecom_tee_mem *mem);
+int qseecom_tee_set_ref(struct qcom_qseecom_buf *refs, unsigned int num, size_t msg_size,
+			u64 offset, u64 width, const struct qseecom_tee_mem *mem);
 void qseecom_tee_put_address(void *msg, const struct qcom_qseecom_buf *ref, phys_addr_t addr);
 
 extern const struct tee_driver_ops qseecom_tee_client_ops;
@@ -126,6 +126,7 @@ int qseecom_tee_mem_init(struct qseecom_tee *qt, struct qseecom_tee_mem *mem,
 int qseecom_tee_mem_get(struct qseecom_tee *qt, struct qseecom_tee_mem *mem,
 			const struct tee_param *param);
 void qseecom_tee_mem_put(struct qseecom_tee_mem *mem);
+bool qseecom_tee_mem_overlaps(const struct qseecom_tee_mem *a, const struct qseecom_tee_mem *b);
 int qseecom_tee_mem_try_claim(struct qseecom_tee *qt, const struct qseecom_tee_mem *mems,
 			      unsigned int num_mems, const void *owner, bool keep);
 int qseecom_tee_mem_claim(struct qseecom_tee *qt, const struct qseecom_tee_mem *mems,

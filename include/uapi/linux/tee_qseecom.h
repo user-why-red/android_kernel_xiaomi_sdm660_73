@@ -44,8 +44,9 @@
  * [in]     param[n + 1].u.value.a	Offset of its address in the request
  * [in]     param[n + 1].u.value.b	Size of the address, 4 or 8 bytes
  *
- * The driver writes the addresses into its copy of the request. What the app
- * writes to its response and to the buffers is there when the call returns.
+ * The driver writes the addresses into its copy of the request. They must not
+ * overlap, and neither must a buffer and the request. What the app writes to its
+ * response and to the buffers is there when the call returns.
  *
  * Calls that use the same shared memory wait for each other.
  */

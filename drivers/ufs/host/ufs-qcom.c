@@ -2566,9 +2566,15 @@ static u32 ufs_qcom_freq_to_gear_speed(struct ufs_hba *hba, unsigned long freq)
 {
 	u32 gear = UFS_HS_DONT_CHANGE;
 	unsigned long unipro_freq;
+	struct ufs_clk_info *clki;
 
 	if (!hba->use_pm_opp)
 		return gear;
+
+	/* The highest frequency is enough for every gear of the controller */
+	clki = list_first_entry(&hba->clk_list_head, struct ufs_clk_info, list);
+	if (freq == clki->max_freq)
+		return hba->max_pwr_info.info.gear_rx;
 
 	unipro_freq = ufs_qcom_opp_freq_to_clk_freq(hba, freq, "core_clk_unipro");
 	switch (unipro_freq) {

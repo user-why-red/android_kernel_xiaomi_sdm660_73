@@ -11,7 +11,10 @@
  * An image is the .mdt file of an app or a library followed by all of its .bNN
  * files in order. See Documentation/tee/qseecom.rst for the whole interface.
  *
- * TEE_IOC_OPEN_SESSION on the client device opens an app. The UUID is unused.
+ * Members of a value parameter that aren't mentioned here have to be zero.
+ *
+ * TEE_IOC_OPEN_SESSION on the client device opens an app. Apps have no UUID, so
+ * that has to be zero, and the only login is TEE_IOCTL_LOGIN_PUBLIC.
  *
  * [in]     param[0].u.ubuf		Name of the app
  * [in]     param[1].u.memref		Image, only needed if the app isn't loaded

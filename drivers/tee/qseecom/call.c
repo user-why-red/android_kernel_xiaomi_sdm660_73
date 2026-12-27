@@ -151,7 +151,8 @@ int qseecom_tee_call_set_image(struct qseecom_tee_call *call,
 	int ret;
 
 	if (image->attr != TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INPUT ||
-	    mdt_size->attr != TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INPUT)
+	    mdt_size->attr != TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INPUT ||
+	    mdt_size->u.value.b || mdt_size->u.value.c)
 		return -EINVAL;
 
 	ret = qseecom_tee_mem_get(call->qt, mem, image);
@@ -244,6 +245,11 @@ static int qseecom_tee_open_session(struct tee_context *ctx,
 
 	if ((arg->num_params != 1 && arg->num_params != 3) ||
 	    param[0].attr != TEE_IOCTL_PARAM_ATTR_TYPE_UBUF_INPUT)
+		return -EINVAL;
+
+	/* Apps go by name, and there is no way to tell them who the client is. */
+	if (memchr_inv(arg->uuid, 0, sizeof(arg->uuid)) ||
+	    arg->clnt_login != TEE_IOCTL_LOGIN_PUBLIC)
 		return -EINVAL;
 
 	call = qseecom_tee_call_alloc(qt, qseecom_tee_do_open);
@@ -344,7 +350,8 @@ static int qseecom_tee_set_bufs(struct qseecom_tee_call *call, const struct tee_
 
 	for (i = 0; i < num_bufs; i++, param += 2) {
 		if (param[0].attr != TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INOUT ||
-		    param[1].attr != TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INPUT)
+		    param[1].attr != TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INPUT ||
+		    param[1].u.value.c)
 			return -EINVAL;
 
 		ret = qseecom_tee_mem_get(call->qt, &bufs[i], &param[0]);

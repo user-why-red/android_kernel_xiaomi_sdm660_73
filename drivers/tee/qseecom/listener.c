@@ -232,7 +232,7 @@ static int qseecom_tee_register_listener(struct tee_context *ctx, u32 num_params
 	if (num_params != 2 ||
 	    param[0].attr != TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INPUT ||
 	    param[1].attr != TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INOUT ||
-	    param[0].u.value.a > U32_MAX)
+	    param[0].u.value.a > U32_MAX || param[0].u.value.b || param[0].u.value.c)
 		return -EINVAL;
 
 	call = qseecom_tee_call_alloc(qt, qseecom_tee_do_register);
@@ -280,7 +280,8 @@ static int qseecom_tee_unregister_listener(struct qseecom_tee_supp *supp, u32 nu
 {
 	struct qseecom_tee_listener *listener;
 
-	if (num_params != 1 || param[0].attr != TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INPUT)
+	if (num_params != 1 || param[0].attr != TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INPUT ||
+	    param[0].u.value.b || param[0].u.value.c)
 		return -EINVAL;
 
 	guard(mutex)(&supp->lock);
@@ -400,7 +401,8 @@ static int qseecom_tee_supp_send(struct tee_context *ctx, u32 ret, u32 num_param
 	int rc;
 
 	if (!num_params || num_params > 1 + QCOM_QSEECOM_MAX_BUFS ||
-	    param[0].attr != TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INOUT)
+	    param[0].attr != TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INOUT ||
+	    param[0].u.value.b || param[0].u.value.c)
 		return -EINVAL;
 	num_bufs = num_params - 1;
 

@@ -58,7 +58,7 @@ struct qseecom_sg_entry {
  * @lock:      Protects everything below, and allows one call at a time. It is
  *             released while a call waits for a listener.
  * @wait:      Woken up when a call or a listener may be able to go on.
- * @apps:      Apps that are in use.
+ * @apps:      Apps that are in use, and those that could not be unloaded.
  * @listeners: Registered listeners.
  * @blocked:   Number of calls that are waiting for a listener.
  * @managing:  A call that manages apps is in progress.
@@ -82,21 +82,22 @@ struct qcom_qseecom {
 
 /**
  * struct qcom_qseecom_app - An app that is in use.
- * @qseecom:  The interface.
- * @node:     Entry in the list of apps.
- * @users:    Number of users.
- * @id:       ID that the secure world gave the app.
- * @resident: The app was there before us, usually because the bootloader needs
- *            it too. It isn't ours to shut down.
- * @blocked:  A call to the app is waiting for a listener.
- * @name:     Name of the app.
+ * @qseecom: The interface.
+ * @node:    Entry in the list of apps.
+ * @users:   Number of users. An app without any is being loaded, or it could
+ *           not be unloaded.
+ * @id:      ID that the secure world gave the app.
+ * @unload:  The app has to be unloaded after its last user. That isn't so if it
+ *           was there before us, usually because the bootloader needs it too.
+ * @blocked: A call to the app is waiting for a listener.
+ * @name:    Name of the app.
  */
 struct qcom_qseecom_app {
 	struct qcom_qseecom *qseecom;
 	struct list_head node;
 	unsigned int users;
 	u32 id;
-	bool resident;
+	bool unload;
 	bool blocked;
 	char name[QCOM_QSEECOM_MAX_APP_NAME];
 };
@@ -324,18 +325,33 @@ static struct qcom_qseecom_app *qseecom_find_app(struct qcom_qseecom *qseecom,
 	return NULL;
 }
 
+static void qseecom_stop_app(struct qcom_qseecom *qseecom, struct qcom_qseecom_app *app)
+{
+	struct qcom_scm_qseecom_resp resp = {};
+	int ret;
+
+	ret = qcom_scm_qseecom_app_shutdown(app->id, &resp);
+	if (!ret)
+		ret = qseecom_finish(qseecom, NULL, &resp);
+	if (ret)
+		dev_err(qseecom->dev, "failed to unload app %s: %d\n", app->name, ret);
+	else
+		app->unload = false;
+}
+
 static int qseecom_start_app(struct qcom_qseecom *qseecom, struct qcom_qseecom_app *app,
 			     const struct qcom_qseecom_image *image)
 {
 	struct qcom_scm_qseecom_resp resp = {};
 	int ret;
 
+	/* This also finds an app of ours that could not be unloaded. */
 	ret = qcom_scm_qseecom_app_get_id(app->name, &app->id);
-	if (!ret) {
-		app->resident = true;
-		return 0;
-	}
-	if (ret != -ENOENT || !image)
+	if (ret != -ENOENT)
+		return ret;
+
+	app->unload = false;
+	if (!image)
 		return ret;
 
 	ret = qcom_scm_qseecom_app_start(image->addr, image->mdt_size, image->size, &resp);
@@ -346,6 +362,7 @@ static int qseecom_start_app(struct qcom_qseecom *qseecom, struct qcom_qseecom_a
 
 	if (resp.resp_type == QSEECOM_SCM_RES_APP_ID) {
 		app->id = resp.data;
+		app->unload = true;
 		return 0;
 	}
 
@@ -354,13 +371,25 @@ static int qseecom_start_app(struct qcom_qseecom *qseecom, struct qcom_qseecom_a
 	 * it, ends in a success as well, but without an ID.
 	 */
 	ret = qcom_scm_qseecom_app_get_id(app->name, &app->id);
-	if (!ret)
+	if (!ret) {
+		app->unload = true;
 		return 0;
+	}
 	if (ret == -ENOENT)
 		ret = -EIO;
 err:
 	dev_err(qseecom->dev, "failed to load app %s: %d\n", app->name, ret);
 	return ret;
+}
+
+/* An app that is still ours to unload has to be remembered. */
+static void qseecom_drop_app(struct qcom_qseecom_app *app)
+{
+	if (app->unload)
+		return;
+
+	list_del(&app->node);
+	kfree(app);
 }
 
 /**
@@ -381,7 +410,7 @@ struct qcom_qseecom_app *qcom_qseecom_app_get(struct qcom_qseecom *qseecom,
 					      const struct qcom_qseecom_image *image)
 {
 	struct qcom_qseecom_app *app;
-	int ret;
+	int ret = 0;
 
 	struct qcom_qseecom_app *new __free(kfree) = kzalloc_obj(*new);
 	if (!new)
@@ -391,12 +420,11 @@ struct qcom_qseecom_app *qcom_qseecom_app_get(struct qcom_qseecom *qseecom,
 		return ERR_PTR(-EINVAL);
 
 	new->qseecom = qseecom;
-	new->users = 1;
 
 	guard(mutex)(&qseecom->lock);
 
 	app = qseecom_find_app(qseecom, name);
-	if (app) {
+	if (app && app->users) {
 		app->users++;
 		return app;
 	}
@@ -404,18 +432,20 @@ struct qcom_qseecom_app *qcom_qseecom_app_get(struct qcom_qseecom *qseecom,
 	/* Somebody else may have loaded the app while we waited for our turn. */
 	qseecom_begin_managing(qseecom);
 	app = qseecom_find_app(qseecom, name);
-	if (app) {
-		app->users++;
-		qseecom_end_managing(qseecom);
-		return app;
+	if (!app) {
+		app = no_free_ptr(new);
+		list_add_tail(&app->node, &qseecom->apps);
 	}
 
-	ret = qseecom_start_app(qseecom, new, image);
+	if (!app->users)
+		ret = qseecom_start_app(qseecom, app, image);
 	if (!ret)
-		list_add_tail(&new->node, &qseecom->apps);
+		app->users++;
+	else
+		qseecom_drop_app(app);
 	qseecom_end_managing(qseecom);
 
-	return ret ? ERR_PTR(ret) : no_free_ptr(new);
+	return ret ? ERR_PTR(ret) : app;
 }
 EXPORT_SYMBOL_GPL(qcom_qseecom_app_get);
 
@@ -423,13 +453,12 @@ EXPORT_SYMBOL_GPL(qcom_qseecom_app_get);
  * qcom_qseecom_app_put() - Release an app.
  * @app: The app.
  *
- * Shuts the app down if this was its last user and it was loaded by us.
+ * Shuts the app down if this was its last user and it was loaded by us. If that
+ * fails, the last one of its next users tries again.
  */
 void qcom_qseecom_app_put(struct qcom_qseecom_app *app)
 {
 	struct qcom_qseecom *qseecom = app->qseecom;
-	struct qcom_scm_qseecom_resp resp = {};
-	int ret;
 
 	guard(mutex)(&qseecom->lock);
 
@@ -440,19 +469,11 @@ void qcom_qseecom_app_put(struct qcom_qseecom_app *app)
 
 	/* The app may get another user while we wait, so keep ours until then. */
 	qseecom_begin_managing(qseecom);
-	if (--app->users)
-		goto out;
-
-	list_del(&app->node);
-	if (!app->resident) {
-		ret = qcom_scm_qseecom_app_shutdown(app->id, &resp);
-		if (!ret)
-			ret = qseecom_finish(qseecom, NULL, &resp);
-		if (ret)
-			dev_err(qseecom->dev, "failed to unload app %s: %d\n", app->name, ret);
+	if (!--app->users) {
+		if (app->unload)
+			qseecom_stop_app(qseecom, app);
+		qseecom_drop_app(app);
 	}
-	kfree(app);
-out:
 	qseecom_end_managing(qseecom);
 }
 EXPORT_SYMBOL_GPL(qcom_qseecom_app_put);
@@ -788,6 +809,16 @@ static const struct qseecom_client_desc qcom_qseecom_clients[] = {
 	{ NULL, "tee" },
 };
 
+static void qseecom_free_apps(void *data)
+{
+	struct qcom_qseecom *qseecom = data;
+	struct qcom_qseecom_app *app, *tmp;
+
+	/* The clients are gone, so these are the ones that could not be unloaded. */
+	list_for_each_entry_safe(app, tmp, &qseecom->apps, node)
+		kfree(app);
+}
+
 static int qcom_qseecom_probe(struct platform_device *qseecom_dev)
 {
 	const struct qcom_qseecom_pdata *pdata = dev_get_platdata(&qseecom_dev->dev);
@@ -817,6 +848,10 @@ static int qcom_qseecom_probe(struct platform_device *qseecom_dev)
 	qseecom->pool = devm_qcom_tzmem_pool_new(qseecom->dev, &pool_config);
 	if (IS_ERR(qseecom->pool))
 		return PTR_ERR(qseecom->pool);
+
+	ret = devm_add_action_or_reset(qseecom->dev, qseecom_free_apps, qseecom);
+	if (ret)
+		return ret;
 
 	/* Set up the client devices */
 	for (i = 0; i < ARRAY_SIZE(qcom_qseecom_clients); i++) {

@@ -76,6 +76,7 @@ enum qseecom_tee_mem_index {
  * @listener: Listener to register, which @func takes care of.
  * @name:     Name of the app to open.
  * @mdt_size: Size of the metadata of an image.
+ * @keep:     The app to open has to stay loaded.
  * @mems:     Memory for the secure world, see &enum qseecom_tee_mem_index. It is
  *            claimed for the call, and filled before @func runs.
  * @num_mems: Number of used entries in @mems.
@@ -98,6 +99,7 @@ struct qseecom_tee_call {
 	struct qseecom_tee_listener *listener;
 	char name[QCOM_QSEECOM_MAX_APP_NAME];
 	u32 mdt_size;
+	bool keep;
 	struct qseecom_tee_mem mems[QSEECOM_TEE_NUM_MEMS];
 	unsigned int num_mems;
 	struct qcom_qseecom_buf refs[QCOM_QSEECOM_MAX_BUFS];

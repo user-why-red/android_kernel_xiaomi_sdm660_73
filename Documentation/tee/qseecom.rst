@@ -51,8 +51,10 @@ which is described in Documentation/userspace-api/tee.rst. Both of them report
 
 ``/dev/tee[0-9]*`` is for clients. ``TEE_IOC_OPEN_SESSION`` opens an app by its
 name, and takes its image for the case that it isn't loaded yet. An app that was
-loaded this way is unloaded with its last session. ``TEE_IOC_INVOKE`` sends a
-request.
+loaded this way is unloaded with its last session. Some apps are called by others
+in the secure world though, keymaster in the first place, and have to stay. The
+driver doesn't know which ones, so their client has to say so when it opens them.
+``TEE_IOC_INVOKE`` sends a request.
 
 ``/dev/teepriv[0-9]*`` is for the program that provides the services. It registers
 listeners with ``TEE_IOC_INVOKE``, waits for requests with ``TEE_IOC_SUPPL_RECV``

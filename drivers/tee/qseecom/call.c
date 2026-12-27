@@ -152,7 +152,7 @@ int qseecom_tee_call_set_image(struct qseecom_tee_call *call,
 
 	if (image->attr != TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INPUT ||
 	    mdt_size->attr != TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INPUT ||
-	    mdt_size->u.value.b || mdt_size->u.value.c)
+	    mdt_size->u.value.c)
 		return -EINVAL;
 
 	ret = qseecom_tee_mem_get(call->qt, mem, image);
@@ -229,6 +229,8 @@ static int qseecom_tee_do_open(struct qseecom_tee_call *call)
 	if (IS_ERR(app))
 		return PTR_ERR(app);
 
+	if (call->keep)
+		qcom_qseecom_app_keep(app);
 	call->session->app = app;
 	return 0;
 }
@@ -274,6 +276,11 @@ static int qseecom_tee_open_session(struct tee_context *ctx,
 		ret = qseecom_tee_call_set_image(call, &param[1], &param[2]);
 		if (ret)
 			goto out;
+		if (param[2].u.value.b & ~TEE_QSEECOM_OPEN_KEEP_LOADED) {
+			ret = -EINVAL;
+			goto out;
+		}
+		call->keep = param[2].u.value.b & TEE_QSEECOM_OPEN_KEEP_LOADED;
 	}
 
 	call->session = qseecom_tee_session_alloc(qt);

@@ -19,10 +19,17 @@
  * [in]     param[0].u.ubuf		Name of the app
  * [in]     param[1].u.memref		Image, only needed if the app isn't loaded
  * [in]     param[2].u.value.a		Size of the .mdt file in the image
+ * [in]     param[2].u.value.b		Flags, TEE_QSEECOM_OPEN_*
  *
  * Without an image there is only param[0], and the call fails with ENOENT if
  * the app isn't loaded.
  */
+
+/*
+ * Leave the app loaded after its last session. This is for apps such as
+ * keymaster, which other apps call without the driver knowing.
+ */
+#define TEE_QSEECOM_OPEN_KEEP_LOADED		(1ULL << 0)
 
 /* Longest name of an app, with the terminating NUL that isn't passed */
 #define TEE_QSEECOM_MAX_APP_NAME		64

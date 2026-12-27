@@ -171,7 +171,7 @@ static int qseecom_tee_load_library(struct qseecom_tee *qt, u32 num_params,
 	struct qseecom_tee_call *call;
 	int ret;
 
-	if (num_params != 2)
+	if (num_params != 2 || param[1].u.value.b)
 		return -EINVAL;
 
 	call = qseecom_tee_call_alloc(qt, qseecom_tee_do_load_library);

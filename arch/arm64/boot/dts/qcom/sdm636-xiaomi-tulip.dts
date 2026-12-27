@@ -51,6 +51,19 @@
 		};
 	};
 
+	/* FPC or Goodix. FPC runs on 1.8 V alone. */
+	fingerprint {
+		compatible = "fingerprint-connector";
+		irq-gpios = <&tlmm 72 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&tlmm 20 GPIO_ACTIVE_LOW>;
+		vdd-supply = <&vreg_l3b_3p3>;
+		vddio-supply = <&vreg_l13a_1p8>;
+		wakeup-source;
+
+		pinctrl-0 = <&fingerprint_default>;
+		pinctrl-names = "default";
+	};
+
 	gpio-hall-sensor {
 		compatible = "gpio-keys";
 
@@ -772,6 +785,22 @@
 
 &tlmm {
 	gpio-reserved-ranges = <8 4>;
+
+	fingerprint_default: fingerprint-default-state {
+		irq-pins {
+			pins = "gpio72";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+
+		reset-pins {
+			pins = "gpio20";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
 
 	gpio_hall_sensor_default: gpio-hall-sensor-default-state {
 		pins = "gpio75";

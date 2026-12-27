@@ -516,6 +516,42 @@ static u32 ufs_qcom_get_hs_gear(struct ufs_hba *hba)
 	return UFS_HS_G3;
 }
 
+/*
+ * The clock callbacks and the power up sequence both switch the PHY, and not
+ * in pairs. Remember its state here to keep the calls balanced.
+ */
+static int ufs_qcom_phy_power_on(struct ufs_qcom_host *host)
+{
+	int ret;
+
+	if (host->is_phy_powered)
+		return 0;
+
+	ret = phy_power_on(host->generic_phy);
+	if (ret)
+		return ret;
+
+	host->is_phy_powered = true;
+
+	return 0;
+}
+
+static int ufs_qcom_phy_power_off(struct ufs_qcom_host *host)
+{
+	int ret;
+
+	if (!host->is_phy_powered)
+		return 0;
+
+	ret = phy_power_off(host->generic_phy);
+	if (ret)
+		return ret;
+
+	host->is_phy_powered = false;
+
+	return 0;
+}
+
 static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
@@ -539,15 +575,20 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 	if (ret)
 		return ret;
 
-	if (phy->power_count)
-		phy_power_off(phy);
+	/* The PHY only starts up again from the powered down state */
+	ret = ufs_qcom_phy_power_off(host);
+	if (ret) {
+		dev_err(hba->dev, "%s: phy power off failed, ret = %d\n",
+			__func__, ret);
+		return ret;
+	}
 
 	ret = phy_set_mode_ext(phy, mode, host->phy_gear);
 	if (ret)
 		return ret;
 
 	/* power on phy - start serdes and phy's power and clocks */
-	ret = phy_power_on(phy);
+	ret = ufs_qcom_phy_power_on(host);
 	if (ret) {
 		dev_err(hba->dev, "%s: phy power on failed, ret = %d\n",
 			__func__, ret);
@@ -1456,7 +1497,6 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 				 enum ufs_notify_change_status status)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	struct phy *phy;
 	int err;
 
 	/*
@@ -1466,8 +1506,6 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 	 */
 	if (!host)
 		return 0;
-
-	phy = host->generic_phy;
 
 	switch (status) {
 	case PRE_CHANGE:
@@ -1486,7 +1524,7 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 				ufs_qcom_dev_ref_clk_ctrl(host, false);
 			}
 
-			err = phy_power_off(phy);
+			err = ufs_qcom_phy_power_off(host);
 			if (err) {
 				dev_err(hba->dev, "phy power off failed, ret=%d\n", err);
 				return err;
@@ -1495,7 +1533,7 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 		break;
 	case POST_CHANGE:
 		if (on) {
-			err = phy_power_on(phy);
+			err = ufs_qcom_phy_power_on(host);
 			if (err) {
 				dev_err(hba->dev, "phy power on failed, ret = %d\n", err);
 				return err;
@@ -1695,7 +1733,7 @@ static void ufs_qcom_exit(struct ufs_hba *hba)
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 
 	ufs_qcom_disable_lane_clks(host);
-	phy_power_off(host->generic_phy);
+	ufs_qcom_phy_power_off(host);
 	phy_exit(host->generic_phy);
 }
 

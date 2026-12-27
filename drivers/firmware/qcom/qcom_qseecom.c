@@ -219,6 +219,21 @@ static int qseecom_serve(struct qcom_qseecom *qseecom, struct qcom_scm_qseecom_r
 	return ret;
 }
 
+static int qseecom_continue(struct qcom_qseecom *qseecom, struct qcom_qseecom_app *app,
+			    u32 session, struct qcom_scm_qseecom_resp *resp)
+{
+	int ret;
+
+	if (qseecom->sessions) {
+		ret = qcom_scm_qseecom_continue(session, true, resp);
+		if (!ret || !app)
+			return ret;
+		/* The downstream driver tries the app then, whatever the error is. */
+	}
+
+	return qcom_scm_qseecom_continue(app->id, false, resp);
+}
+
 /* Wait for a listener that serves another app, then continue the call. */
 static int qseecom_unblock(struct qcom_qseecom *qseecom, struct qcom_qseecom_app *app,
 			   struct qcom_scm_qseecom_resp *resp)
@@ -237,8 +252,7 @@ static int qseecom_unblock(struct qcom_qseecom *qseecom, struct qcom_qseecom_app
 	/* It can't be freed meanwhile, that needs all calls to be finished. */
 	qseecom_wait(qseecom, listener->state == QCOM_QSEECOM_LISTENER_IDLE);
 
-	ret = qcom_scm_qseecom_continue(qseecom->sessions ? session : app->id,
-					qseecom->sessions, resp);
+	ret = qseecom_continue(qseecom, app, session, resp);
 	if (ret)
 		dev_err(qseecom->dev, "failed to continue a blocked call: %d\n", ret);
 

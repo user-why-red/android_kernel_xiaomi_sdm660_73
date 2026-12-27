@@ -1923,6 +1923,12 @@ static void ufshcd_exit_clk_scaling(struct ufs_hba *hba)
 		return;
 
 	ufshcd_remove_clk_scaling_sysfs(hba);
+
+	/* From here on, commands no longer resume the governor */
+	scoped_guard(spinlock_irqsave, &hba->clk_scaling.lock)
+		hba->clk_scaling.is_enabled = false;
+	ufshcd_suspend_clkscaling(hba);
+
 	destroy_workqueue(hba->clk_scaling.workq);
 	ufshcd_devfreq_remove(hba);
 	hba->clk_scaling.is_initialized = false;
@@ -10965,6 +10971,8 @@ void ufshcd_remove(struct ufs_hba *hba)
 	blk_mq_destroy_queue(hba->tmf_queue);
 	blk_put_queue(hba->tmf_queue);
 	blk_mq_free_tag_set(&hba->tmf_tag_set);
+	/* Scaling needs the SCSI host and a running controller */
+	ufshcd_exit_clk_scaling(hba);
 	if (hba->scsi_host_added)
 		scsi_remove_host(hba->host);
 	/* disable interrupts */

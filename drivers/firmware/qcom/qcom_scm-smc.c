@@ -144,12 +144,13 @@ static int __scm_smc_do(struct device *dev, struct arm_smccc_args *smc,
 		if (ret)
 			return ret;
 
-		if (res->a0 == QCOM_SCM_V2_EBUSY) {
+		/* Only the lower half counts with the 32-bit convention. */
+		if ((int)res->a0 == QCOM_SCM_V2_EBUSY) {
 			if (retry_count++ > QCOM_SCM_EBUSY_MAX_RETRY)
 				break;
 			msleep(QCOM_SCM_EBUSY_WAIT_MS);
 		}
-	}  while (res->a0 == QCOM_SCM_V2_EBUSY);
+	}  while ((int)res->a0 == QCOM_SCM_V2_EBUSY);
 
 	return 0;
 }

@@ -2124,6 +2124,33 @@ static int qcom_scm_qseecom_call(const struct qcom_scm_desc *desc,
 	return status;
 }
 
+/*
+ * The same for calls that make an app run or check the signature of an image.
+ * The secure world may use the crypto engine for that, so these need the votes
+ * that the PAS calls need.
+ */
+static int qcom_scm_qseecom_call_app(const struct qcom_scm_desc *desc,
+				     struct qcom_scm_qseecom_resp *res)
+{
+	int ret;
+
+	ret = qcom_scm_clk_enable();
+	if (ret)
+		return ret;
+
+	ret = qcom_scm_bw_enable();
+	if (ret)
+		goto disable_clk;
+
+	ret = qcom_scm_qseecom_call(desc, res);
+	qcom_scm_bw_disable();
+
+disable_clk:
+	qcom_scm_clk_disable();
+
+	return ret;
+}
+
 /**
  * qcom_scm_qseecom_get_version() - Query the version of a QSEECOM feature.
  * @feature: The feature, see &enum qcom_scm_qseecom_tz_feature.
@@ -2221,7 +2248,7 @@ static int qcom_scm_qseecom_load(u32 cmd, phys_addr_t image, u32 mdt_size,
 		.args[2] = image,
 	};
 
-	return qcom_scm_qseecom_call(&desc, resp);
+	return qcom_scm_qseecom_call_app(&desc, resp);
 }
 
 /**
@@ -2275,7 +2302,7 @@ int qcom_scm_qseecom_app_shutdown(u32 app_id, struct qcom_scm_qseecom_resp *resp
 		.args[0] = app_id,
 	};
 
-	return qcom_scm_qseecom_call(&desc, resp);
+	return qcom_scm_qseecom_call_app(&desc, resp);
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_shutdown);
 
@@ -2342,7 +2369,7 @@ int qcom_scm_qseecom_send(u32 app_id, phys_addr_t req, u32 req_size,
 		desc.args[6] = table_size;
 	}
 
-	return qcom_scm_qseecom_call(&desc, resp);
+	return qcom_scm_qseecom_call_app(&desc, resp);
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_send);
 
@@ -2448,7 +2475,7 @@ int qcom_scm_qseecom_listener_respond(u32 listener_id, u32 status,
 		desc.args[3] = table_size;
 	}
 
-	return qcom_scm_qseecom_call(&desc, resp);
+	return qcom_scm_qseecom_call_app(&desc, resp);
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_listener_respond);
 
@@ -2472,7 +2499,7 @@ int qcom_scm_qseecom_continue(u32 id, bool session, struct qcom_scm_qseecom_resp
 		.args[0] = id,
 	};
 
-	return qcom_scm_qseecom_call(&desc, resp);
+	return qcom_scm_qseecom_call_app(&desc, resp);
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_continue);
 

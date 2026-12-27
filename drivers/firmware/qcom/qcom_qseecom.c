@@ -97,7 +97,8 @@ struct qcom_qseecom {
  *           was there before us, usually because the bootloader needs it too, or
  *           after qcom_qseecom_app_keep().
  * @blocked: A call to the app is waiting for a listener.
- * @name:    Name of the app.
+ * @name:    Name that the first user gave the app. The secure world goes by the
+ *           one in the image, which isn't always that of the file.
  */
 struct qcom_qseecom_app {
 	struct qcom_qseecom *qseecom;
@@ -398,7 +399,10 @@ static int qseecom_start_app(struct qcom_qseecom *qseecom, struct qcom_qseecom_a
 	if (ret != -ENOENT)
 		return ret;
 
-	app->unload = false;
+	/* It doesn't if the app has another name in there, so unload it first. */
+	if (app->unload)
+		qseecom_stop_app(qseecom, app);
+
 	if (!image)
 		return ret;
 
@@ -449,6 +453,33 @@ static void qseecom_drop_app(struct qcom_qseecom_app *app)
 	kfree(app);
 }
 
+/*
+ * Two users can know the same app by different names. The ID tells, and there
+ * must be only one struct for it.
+ */
+static struct qcom_qseecom_app *qseecom_unite_app(struct qcom_qseecom *qseecom,
+						  struct qcom_qseecom_app *app)
+{
+	struct qcom_qseecom_app *other;
+
+	list_for_each_entry(other, &qseecom->apps, node) {
+		if (other == app || other->id != app->id)
+			continue;
+
+		/* Without a user it is only here because it could not be unloaded. */
+		if (other->users)
+			swap(app, other);
+		else
+			app->unload = true;
+
+		list_del(&other->node);
+		kfree(other);
+		break;
+	}
+
+	return app;
+}
+
 /**
  * qcom_qseecom_app_get() - Get an app, and load it if necessary.
  * @qseecom: The QSEECOM interface.
@@ -494,8 +525,11 @@ struct qcom_qseecom_app *qcom_qseecom_app_get(struct qcom_qseecom *qseecom,
 		list_add_tail(&app->node, &qseecom->apps);
 	}
 
-	if (!app->users)
+	if (!app->users) {
 		ret = qseecom_start_app(qseecom, app, image);
+		if (!ret)
+			app = qseecom_unite_app(qseecom, app);
+	}
 	if (!ret)
 		app->users++;
 	else

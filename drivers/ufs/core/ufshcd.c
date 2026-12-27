@@ -10083,6 +10083,8 @@ static void ufshcd_hba_exit(struct ufs_hba *hba)
 		ufs_debugfs_hba_exit(hba);
 		ufshcd_vops_exit(hba);
 		ufshcd_setup_vreg(hba, false);
+		/* Some clocks are left on as long as the link is active */
+		ufshcd_set_link_off(hba);
 		ufshcd_setup_clocks(hba, false);
 		ufshcd_setup_hba_vreg(hba, false);
 		hba->is_powered = false;

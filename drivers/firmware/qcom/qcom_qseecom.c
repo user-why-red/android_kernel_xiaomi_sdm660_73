@@ -94,7 +94,8 @@ struct qcom_qseecom {
  *           not be unloaded.
  * @id:      ID that the secure world gave the app.
  * @unload:  The app has to be unloaded after its last user. That isn't so if it
- *           was there before us, usually because the bootloader needs it too.
+ *           was there before us, usually because the bootloader needs it too, or
+ *           after qcom_qseecom_app_keep().
  * @blocked: A call to the app is waiting for a listener.
  * @name:    Name of the app.
  */
@@ -509,8 +510,8 @@ EXPORT_SYMBOL_GPL(qcom_qseecom_app_get);
  * qcom_qseecom_app_put() - Release an app.
  * @app: The app.
  *
- * Shuts the app down if this was its last user and it was loaded by us. If that
- * fails, the last one of its next users tries again.
+ * Shuts the app down if this was its last user and it was loaded by us, unless
+ * it is to be kept. If that fails, the last one of its next users tries again.
  */
 void qcom_qseecom_app_put(struct qcom_qseecom_app *app)
 {
@@ -533,6 +534,21 @@ void qcom_qseecom_app_put(struct qcom_qseecom_app *app)
 	qseecom_end_managing(qseecom);
 }
 EXPORT_SYMBOL_GPL(qcom_qseecom_app_put);
+
+/**
+ * qcom_qseecom_app_keep() - Leave an app loaded.
+ * @app: The app.
+ *
+ * The app isn't shut down when its last user releases it. This is for apps like
+ * keymaster, which other apps call without the normal world knowing.
+ */
+void qcom_qseecom_app_keep(struct qcom_qseecom_app *app)
+{
+	guard(mutex)(&app->qseecom->lock);
+
+	app->unload = false;
+}
+EXPORT_SYMBOL_GPL(qcom_qseecom_app_keep);
 
 /**
  * qcom_qseecom_load_library() - Load a library for apps.

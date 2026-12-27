@@ -107,6 +107,7 @@ struct qcom_qseecom_app *qcom_qseecom_app_get(struct qcom_qseecom *qseecom,
 					      const char *name,
 					      const struct qcom_qseecom_image *image);
 void qcom_qseecom_app_put(struct qcom_qseecom_app *app);
+void qcom_qseecom_app_keep(struct qcom_qseecom_app *app);
 int qcom_qseecom_send(struct qcom_qseecom_app *app,
 		      phys_addr_t req, u32 req_size,
 		      phys_addr_t rsp, u32 rsp_size,

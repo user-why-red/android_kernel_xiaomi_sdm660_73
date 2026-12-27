@@ -2112,11 +2112,12 @@ static int qcom_scm_qseecom_call(const struct qcom_scm_desc *desc,
 
 	status = qcom_scm_call(__scm->dev, desc, &scm_res);
 
-	res->result = scm_res.result[0];
-	res->resp_type = scm_res.result[1];
-	res->data = scm_res.result[2];
+	/* The upper half isn't always zero, it can also be filled with the sign. */
+	res->result = lower_32_bits(scm_res.result[0]);
+	res->resp_type = lower_32_bits(scm_res.result[1]);
+	res->data = lower_32_bits(scm_res.result[2]);
 
-	dev_dbg(__scm->dev, "%s: owner=%x, svc=%x, cmd=%x, status=%d, result=%lld, type=%llx, data=%llx\n",
+	dev_dbg(__scm->dev, "%s: owner=%x, svc=%x, cmd=%x, status=%d, result=%x, type=%x, data=%x\n",
 		__func__, desc->owner, desc->svc, desc->cmd, status, res->result,
 		res->resp_type, res->data);
 

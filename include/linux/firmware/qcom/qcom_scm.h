@@ -188,9 +188,9 @@ enum qcom_scm_qseecom_resp_type {
  *             unfinished call needs.
  */
 struct qcom_scm_qseecom_resp {
-	u64 result;
-	u64 resp_type;
-	u64 data;
+	u32 result;
+	u32 resp_type;
+	u32 data;
 };
 
 #ifdef CONFIG_QCOM_QSEECOM

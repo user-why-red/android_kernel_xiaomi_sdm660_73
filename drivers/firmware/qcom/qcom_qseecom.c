@@ -357,8 +357,14 @@ static int qseecom_start_app(struct qcom_qseecom *qseecom, struct qcom_qseecom_a
 	ret = qcom_scm_qseecom_app_start(image->addr, image->mdt_size, image->size, &resp);
 	if (!ret)
 		ret = qseecom_finish(qseecom, NULL, &resp);
-	if (ret)
+	if (ret) {
+		/* Don't leave an app behind that got only half way. */
+		if (!qcom_scm_qseecom_app_get_id(app->name, &app->id)) {
+			app->unload = true;
+			qseecom_stop_app(qseecom, app);
+		}
 		goto err;
+	}
 
 	if (resp.resp_type == QSEECOM_SCM_RES_APP_ID) {
 		app->id = resp.data;

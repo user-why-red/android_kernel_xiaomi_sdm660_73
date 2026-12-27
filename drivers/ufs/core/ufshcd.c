@@ -10975,6 +10975,8 @@ void ufshcd_remove(struct ufs_hba *hba)
 	ufshcd_exit_clk_scaling(hba);
 	if (hba->scsi_host_added)
 		scsi_remove_host(hba->host);
+	/* The registers can only be accessed with the clocks on */
+	ufshcd_exit_clk_gating(hba);
 	/* disable interrupts */
 	ufshcd_disable_intr(hba, hba->intr_mask);
 	ufshcd_hba_stop(hba);

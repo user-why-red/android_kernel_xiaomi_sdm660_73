@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/connector/fingerprint-connector.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Connector for a fingerprint sensor on a secure SPI bus
+
+maintainers:
+  - Santhosh <santhosh.user.why.red@gmail.com>
+
+description: |
+  Many phones have a fingerprint sensor whose SPI bus is assigned to the secure
+  world, so that an image of the finger never reaches the operating system. The
+  operating system supplies the sensor, resets it and receives its interrupt.
+
+  Phones of the same model are often built with sensors of several vendors, FPC
+  and Goodix for example, on the same connector. Only the secure world can read
+  which one it is, so this node describes the connector and not the sensor.
+
+properties:
+  compatible:
+    const: fingerprint-connector
+
+  irq-gpios:
+    maxItems: 1
+    description:
+      Line that the sensor asserts when it has something to report. It stays
+      asserted until the secure world has read the reason from the sensor. Its
+      level has to be readable, so a plain interrupt is not enough.
+
+  reset-gpios:
+    maxItems: 1
+
+  vdd-supply:
+    description: Supply of the analog part of the sensor.
+
+  vddio-supply:
+    description:
+      Supply of the digital part of the sensor and its SPI bus. The same as
+      vdd-supply on boards with a single supply.
+
+  wakeup-source: true
+
+required:
+  - compatible
+  - irq-gpios
+  - reset-gpios
+  - vdd-supply
+  - vddio-supply
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    fingerprint {
+        compatible = "fingerprint-connector";
+        irq-gpios = <&tlmm 72 GPIO_ACTIVE_HIGH>;
+        reset-gpios = <&tlmm 20 GPIO_ACTIVE_LOW>;
+        vdd-supply = <&vreg_l3b_3p3>;
+        vddio-supply = <&vreg_l13a_1p8>;
+        wakeup-source;
+    };

@@ -2352,7 +2352,7 @@ EXPORT_SYMBOL_GPL(qcom_scm_qseecom_send);
  * @size:        Size of the buffer.
  * @sessions:    Set to true if the secure world names the session of a call
  *               that is blocked, and false if it goes by the ID of the app.
- *               See qcom_scm_qseecom_continue().
+ *               See qcom_scm_qseecom_continue(). Not changed on failure.
  *
  * Return: Zero on success, negative errno on failure.
  */
@@ -2371,17 +2371,19 @@ int qcom_scm_qseecom_listener_register(u32 listener_id, phys_addr_t buf, u32 siz
 	};
 	int ret;
 
-	*sessions = true;
 	ret = qcom_scm_qseecom_call(&desc, &resp);
-	if (ret == -EOPNOTSUPP) {
-		*sessions = false;
+	/* Not every version has an error of its own for a call it doesn't know. */
+	if (ret == -EOPNOTSUPP || ret == -EIO) {
 		desc.cmd = QSEECOM_TZ_CMD_LISTENER_REGISTER;
 		ret = qcom_scm_qseecom_call(&desc, &resp);
 	}
 	if (ret)
 		return ret;
+	if (resp.result != QSEECOM_RESULT_SUCCESS)
+		return -EIO;
 
-	return resp.result == QSEECOM_RESULT_SUCCESS ? 0 : -EIO;
+	*sessions = desc.cmd == QSEECOM_TZ_CMD_LISTENER_REGISTER_V2;
+	return 0;
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_listener_register);
 

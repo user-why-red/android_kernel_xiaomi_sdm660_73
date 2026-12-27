@@ -16,6 +16,7 @@ fit into other categories.
    bh1770glc
    c2port
    dw-xdata-pcie
+   fingerprint
    ibmvmc
    ics932s401
    isl29003

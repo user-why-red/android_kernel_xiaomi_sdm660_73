@@ -451,6 +451,21 @@ config OPEN_DICE
 
 	  If unsure, say N.
 
+config FINGERPRINT_CONNECTOR
+	tristate "Fingerprint sensors that are read by the secure world"
+	depends on GPIOLIB && REGULATOR
+	depends on OF || COMPILE_TEST
+	help
+	  On many phones the fingerprint sensor is connected to a bus of the
+	  secure world, where a trusted application reads it. This driver
+	  supplies and resets such a sensor and passes its interrupt on to user
+	  space. It works with any sensor, FPC and Goodix among them.
+
+	  To compile this driver as a module, choose M here: the module will be
+	  called fingerprint.
+
+	  If unsure, say N.
+
 config NTSYNC
 	tristate "NT synchronization primitive emulation"
 	help

@@ -2220,23 +2220,31 @@ static int qmp_ufs_phy_init(struct phy *phy)
 	 * circular dependency where UFS needs its PHY, but the PHY
 	 * needs this UFS reset.
 	 */
-	if (!qmp->ufs_reset) {
-		qmp->ufs_reset =
-			devm_reset_control_get_exclusive(qmp->dev, "ufsphy");
-
-		if (IS_ERR(qmp->ufs_reset)) {
-			ret = PTR_ERR(qmp->ufs_reset);
-			dev_err(qmp->dev, "failed to get PHY reset: %d\n", ret);
-			qmp->ufs_reset = NULL;
-			return ret;
-		}
+	qmp->ufs_reset = reset_control_get_exclusive(qmp->dev, "ufsphy");
+	if (IS_ERR(qmp->ufs_reset)) {
+		ret = PTR_ERR(qmp->ufs_reset);
+		dev_err(qmp->dev, "failed to get PHY reset: %d\n", ret);
+		qmp->ufs_reset = NULL;
+		return ret;
 	}
+
+	return 0;
+}
+
+static int qmp_ufs_phy_exit(struct phy *phy)
+{
+	struct qmp_ufs *qmp = phy_get_drvdata(phy);
+
+	/* The reset belongs to the UFS controller and goes away with it */
+	reset_control_put(qmp->ufs_reset);
+	qmp->ufs_reset = NULL;
 
 	return 0;
 }
 
 static const struct phy_ops qcom_qmp_ufs_phy_ops = {
 	.init		= qmp_ufs_phy_init,
+	.exit		= qmp_ufs_phy_exit,
 	.power_on	= qmp_ufs_power_on,
 	.power_off	= qmp_ufs_power_off,
 	.calibrate	= qmp_ufs_phy_calibrate,

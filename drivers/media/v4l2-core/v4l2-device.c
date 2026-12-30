@@ -206,10 +206,8 @@ int __v4l2_device_register_subdev_nodes(struct v4l2_device *v4l2_dev,
 			continue;
 
 		vdev = kzalloc_obj(*vdev);
-		if (!vdev) {
-			err = -ENOMEM;
-			goto clean_up;
-		}
+		if (!vdev)
+			return -ENOMEM;
 
 		video_set_drvdata(vdev, sd);
 		strscpy(vdev->name, sd->name, sizeof(vdev->name));
@@ -226,7 +224,7 @@ int __v4l2_device_register_subdev_nodes(struct v4l2_device *v4l2_dev,
 		if (err < 0) {
 			sd->devnode = NULL;
 			kfree(vdev);
-			goto clean_up;
+			return err;
 		}
 #if defined(CONFIG_MEDIA_CONTROLLER)
 		sd->entity.info.dev.major = VIDEO_MAJOR;
@@ -240,23 +238,13 @@ int __v4l2_device_register_subdev_nodes(struct v4l2_device *v4l2_dev,
 						      &vdev->intf_devnode->intf,
 						      MEDIA_LNK_FL_ENABLED |
 						      MEDIA_LNK_FL_IMMUTABLE);
-			if (!link) {
-				err = -ENOMEM;
-				goto clean_up;
-			}
+			if (!link)
+				return -ENOMEM;
 		}
 #endif
 	}
+
 	return 0;
-
-clean_up:
-	list_for_each_entry(sd, &v4l2_dev->subdevs, list) {
-		if (!sd->devnode)
-			break;
-		video_unregister_device(sd->devnode);
-	}
-
-	return err;
 }
 EXPORT_SYMBOL_GPL(__v4l2_device_register_subdev_nodes);
 

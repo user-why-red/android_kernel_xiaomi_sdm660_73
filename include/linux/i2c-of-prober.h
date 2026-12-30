@@ -13,20 +13,23 @@
 
 struct device;
 struct device_node;
+struct i2c_adapter;
 
 /**
  * struct i2c_of_probe_ops - I2C OF component prober callbacks
  *
- * A set of callbacks to be used by i2c_of_probe_component().
+ * A set of callbacks to be used by i2c_of_probe_component() and
+ * i2c_of_probe_candidates().
  *
- * All callbacks are optional. Callbacks are called only once per run, and are
- * used in the order they are defined in this structure.
+ * All callbacks are optional. Callbacks are used in the order they are defined
+ * in this structure. @identify is called for one candidate after another until
+ * it finds the right one, the others are called only once per run.
  *
  * All callbacks that have return values shall return %0 on success,
  * or a negative error number on failure.
  *
- * The @dev parameter passed to the callbacks is the same as @dev passed to
- * i2c_of_probe_component(). It should only be used for dev_printk() calls
+ * The @dev parameter passed to the callbacks is the same as @dev passed to the
+ * function that uses them. It should only be used for dev_printk() calls
  * and nothing else, especially not managed device resource (devres) APIs.
  */
 struct i2c_of_probe_ops {
@@ -38,6 +41,18 @@ struct i2c_of_probe_ops {
 	 * state and released before returning if this fails.
 	 */
 	int (*enable)(struct device *dev, struct device_node *bus_node, void *data);
+
+	/**
+	 * @identify: Find out if the component described by @node is the one that is there.
+	 *
+	 * Replaces the check whether the address in @node responds. For components that
+	 * share an address, or that need their own resources to respond.
+	 *
+	 * Shall return %0 if it is and -ENODEV if it isn't. With any other error no more
+	 * candidates are tried and the error is returned to the caller of the prober.
+	 */
+	int (*identify)(struct device *dev, struct i2c_adapter *i2c, struct device_node *node,
+			void *data);
 
 	/**
 	 * @cleanup_early: Release exclusive resources prior to calling probe() on a
@@ -70,6 +85,9 @@ struct i2c_of_probe_cfg {
 #if IS_ENABLED(CONFIG_OF_DYNAMIC)
 
 int i2c_of_probe_component(struct device *dev, const struct i2c_of_probe_cfg *cfg, void *ctx);
+int i2c_of_probe_candidates(struct device *dev, struct device_node * const *nodes,
+			    unsigned int num_nodes, const struct i2c_of_probe_ops *ops,
+			    void *ctx);
 
 /**
  * DOC: I2C OF component prober simple helpers

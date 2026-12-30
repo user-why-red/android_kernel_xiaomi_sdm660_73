@@ -27,9 +27,10 @@
  * resources, they can be marked as "fail-needs-probe" and have a prober
  * figure out which one is actually used beforehand.
  *
- * This prober assumes such drop-in parts are on the same I2C bus, have
- * non-conflicting addresses, and can be directly probed by seeing which
- * address responds.
+ * This prober assumes such drop-in parts are on the same I2C bus. By default
+ * it also assumes that they have non-conflicting addresses, and can be directly
+ * probed by seeing which address responds. For all others the caller has to
+ * provide a way to identify them.
  *
  * TODO:
  * - Support I2C muxes
@@ -88,6 +89,102 @@ static int i2c_of_probe_enable_node(struct device *dev, struct device_node *node
 }
 
 static const struct i2c_of_probe_ops i2c_of_probe_dummy_ops;
+
+/* Returns 0 if @node is the component that is there, -ENODEV if it isn't. */
+static int i2c_of_probe_identify(struct device *dev, struct i2c_adapter *i2c,
+				 struct device_node *node, const struct i2c_of_probe_ops *ops,
+				 void *ctx)
+{
+	union i2c_smbus_data data;
+	u32 addr;
+
+	if (ops->identify)
+		return ops->identify(dev, i2c, node, ctx);
+
+	if (of_property_read_u32(node, "reg", &addr))
+		return -ENODEV;
+
+	if (i2c_smbus_xfer(i2c, addr, 0, I2C_SMBUS_READ, 0, I2C_SMBUS_BYTE, &data) < 0)
+		return -ENODEV;
+
+	return 0;
+}
+
+/**
+ * i2c_of_probe_candidates() - find out which one of several I2C components is there
+ * @dev: Pointer to the &struct device of the caller, only used for dev_printk() messages.
+ * @nodes: Device nodes of the candidates, all on the same I2C bus.
+ * @num_nodes: Number of entries in @nodes.
+ * @ops: Callbacks for the prober to use, or %NULL.
+ * @ctx: Context data for callbacks.
+ *
+ * Like i2c_of_probe_component(), for callers that know by other means than the
+ * node name which components can take the place of each other. With
+ * &i2c_of_probe_ops->identify the candidates may have the same address.
+ *
+ * Context: Process context only. Does non-atomic I2C transfers.
+ *          Should only be used from a driver probe function, as the function
+ *          can return -EPROBE_DEFER if the I2C adapter or other resources
+ *          are unavailable.
+ * Return: 0 if one of the candidates was enabled, or already was before,
+ *         -ENODEV if none of them is there, other error code otherwise.
+ */
+int i2c_of_probe_candidates(struct device *dev, struct device_node * const *nodes,
+			    unsigned int num_nodes, const struct i2c_of_probe_ops *ops,
+			    void *ctx)
+{
+	struct i2c_adapter *i2c;
+	unsigned int i;
+	int ret;
+
+	if (!num_nodes)
+		return -ENODEV;
+
+	if (!ops)
+		ops = &i2c_of_probe_dummy_ops;
+
+	struct device_node *i2c_node __free(device_node) = of_get_parent(nodes[0]);
+
+	for (i = 0; i < num_nodes; i++) {
+		if (nodes[i]->parent != i2c_node) {
+			dev_err(dev, "%pOF and %pOF aren't on the same bus\n", nodes[0], nodes[i]);
+			return -EINVAL;
+		}
+
+		if (of_device_is_available(nodes[i]))
+			return 0;
+	}
+
+	if (!of_device_is_available(i2c_node))
+		return -ENODEV;
+
+	i2c = of_get_i2c_adapter_by_node(i2c_node);
+	if (!i2c)
+		return dev_err_probe(dev, -EPROBE_DEFER, "Couldn't get I2C adapter\n");
+
+	if (ops->enable) {
+		ret = ops->enable(dev, i2c_node, ctx);
+		if (ret)
+			goto out_put_i2c_adapter;
+	}
+
+	for (i = 0, ret = -ENODEV; i < num_nodes && ret == -ENODEV; i++)
+		ret = i2c_of_probe_identify(dev, i2c, nodes[i], ops, ctx);
+
+	if (!ret) {
+		if (ops->cleanup_early)
+			ops->cleanup_early(dev, ctx);
+		ret = i2c_of_probe_enable_node(dev, nodes[i - 1]);
+	}
+
+	if (ops->cleanup)
+		ops->cleanup(dev, ctx);
+out_put_i2c_adapter:
+	i2c_put_adapter(i2c);
+
+	return ret;
+}
+EXPORT_SYMBOL_NS_GPL(i2c_of_probe_candidates, "I2C_OF_PROBER");
 
 /**
  * i2c_of_probe_component() - probe for devices of "type" on the same i2c bus
@@ -159,15 +256,15 @@ int i2c_of_probe_component(struct device *dev, const struct i2c_of_probe_cfg *cf
 		goto out_put_i2c_adapter;
 
 	for_each_child_of_node_with_prefix(i2c_node, node, type) {
-		union i2c_smbus_data data;
-		u32 addr;
-
-		if (of_property_read_u32(node, "reg", &addr))
+		ret = i2c_of_probe_identify(dev, i2c, node, ops, ctx);
+		if (ret == -ENODEV) {
+			ret = 0;
 			continue;
-		if (i2c_smbus_xfer(i2c, addr, 0, I2C_SMBUS_READ, 0, I2C_SMBUS_BYTE, &data) < 0)
-			continue;
+		}
+		if (ret)
+			break;
 
-		/* Found a device that is responding */
+		/* Found the device that is there */
 		if (ops->cleanup_early)
 			ops->cleanup_early(dev, ctx);
 		ret = i2c_of_probe_enable_node(dev, node);

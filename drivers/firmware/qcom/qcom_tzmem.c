@@ -112,6 +112,17 @@ notsupp:
 }
 
 /**
+ * qcom_tzmem_has_shm_bridge() - Check if SHM bridges are in use.
+ *
+ * Return: true if the secure world can only access memory with a SHM bridge.
+ */
+bool qcom_tzmem_has_shm_bridge(void)
+{
+	return qcom_tzmem_using_shm_bridge;
+}
+EXPORT_SYMBOL_GPL(qcom_tzmem_has_shm_bridge);
+
+/**
  * qcom_tzmem_shm_bridge_create() - Create a SHM bridge.
  * @paddr: Physical address of the memory to share.
  * @size: Size of the memory to share.

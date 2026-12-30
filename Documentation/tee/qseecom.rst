@@ -41,6 +41,20 @@ meanwhile, since the app and its listener would be stuck otherwise.
 The driver in drivers/firmware/qcom/qcom_qseecom.c takes care of all this.
 Drivers for a certain app, such as the one for UEFI variables, use it directly.
 
+Machines
+========
+
+QSEECOM is only used on machines where it is known to work, which are listed in
+``qcom_scm_qseecom_allowlist`` in drivers/firmware/qcom/qcom_scm.c. On others the
+kernel log has "qseecom: untested machine, skipping" if the secure world has the
+interface. The parameter ``qcom_scm.qseecom_untested=1`` uses it all the same. It
+taints the kernel, since an error in the secure world can stop the whole system.
+
+If that works, the machine can be added to the list. Some machines can take a call
+to one app while another app waits for its listener. This can't be found out, so
+the list has it too, and other machines get one call after the other. The
+downstream device trees have it as ``qcom,qsee-reentrancy-support``.
+
 Interface for userspace
 =======================
 

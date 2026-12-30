@@ -2563,6 +2563,10 @@ static const struct of_device_id qcom_scm_qseecom_allowlist[] __maybe_unused = {
 	{ }
 };
 
+static bool qseecom_untested;
+module_param_unsafe(qseecom_untested, bool, 0444);
+MODULE_PARM_DESC(qseecom_untested, "Use QSEECOM on machines where nobody has tested it (default: false)");
+
 static void qcom_scm_qseecom_free(void *data)
 {
 	struct platform_device *qseecom_dev = data;
@@ -2603,8 +2607,11 @@ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
 	dev_info(scm->dev, "qseecom: found qseecom with version 0x%x\n", version);
 
 	if (!of_machine_device_match(qcom_scm_qseecom_allowlist)) {
-		dev_info(scm->dev, "qseecom: untested machine, skipping\n");
-		return 0;
+		if (!qseecom_untested) {
+			dev_info(scm->dev, "qseecom: untested machine, skipping\n");
+			return 0;
+		}
+		dev_warn(scm->dev, "qseecom: untested machine, using it anyway\n");
 	}
 
 	/*

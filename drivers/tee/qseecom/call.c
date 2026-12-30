@@ -4,6 +4,7 @@
  *
  * Copyright (c) 2026, Santhosh <santhosh.user.why.red@gmail.com>
  */
+#include <linux/align.h>
 #include <linux/err.h>
 #include <linux/limits.h>
 #include <linux/sched.h>
@@ -199,11 +200,16 @@ void qseecom_tee_call_get_image(struct qseecom_tee_call *call,
 /*
  * Check and note where a message has the address of its buffer number @num. With
  * @memref it isn't just an address, but a &struct qseecom_tee_memref.
+ *
+ * The secure world gives an app access to whole pages, and only if the driver has
+ * allowed all of each page. So a buffer has to start at a page, and the rest of its
+ * last page, which is part of the same shared memory, goes with it.
  */
 int qseecom_tee_set_ref(struct qcom_qseecom_buf *refs, unsigned int num, size_t msg_size,
 			u64 offset, u64 width, bool memref, const struct qseecom_tee_mem *mem)
 {
 	size_t room = memref ? sizeof(struct qseecom_tee_memref) : width;
+	size_t size = ALIGN(mem->size, QSEECOM_TEE_PAGE_SIZE);
 	unsigned int i;
 	u32 end;
 
@@ -211,7 +217,9 @@ int qseecom_tee_set_ref(struct qcom_qseecom_buf *refs, unsigned int num, size_t 
 		return -EINVAL;
 	if (msg_size < room || offset > msg_size - room)
 		return -EINVAL;
-	if (width == sizeof(u32) && qseecom_tee_mem_pa(mem) + mem->size - 1 > U32_MAX)
+	if (!IS_ALIGNED(qseecom_tee_mem_pa(mem), QSEECOM_TEE_PAGE_SIZE))
+		return -EINVAL;
+	if (width == sizeof(u32) && qseecom_tee_mem_pa(mem) + size - 1 > U32_MAX)
 		return -ERANGE;
 
 	/* Two that overlap would make up an address that isn't of any buffer. */
@@ -222,7 +230,7 @@ int qseecom_tee_set_ref(struct qcom_qseecom_buf *refs, unsigned int num, size_t 
 	}
 
 	refs[num].offset = offset;
-	refs[num].size = mem->size;
+	refs[num].size = size;
 	refs[num].is_64 = width == sizeof(u64);
 
 	return 0;
@@ -360,7 +368,7 @@ static int qseecom_tee_set_list(struct qseecom_tee_call *call, unsigned int num,
 
 	list->num = cpu_to_le32(1);
 	list->addr = cpu_to_le32(qseecom_tee_mem_pa(mem));
-	list->size = cpu_to_le32(mem->size);
+	list->size = cpu_to_le32(call->refs[num].size);
 
 	return 0;
 }
@@ -446,7 +454,7 @@ static int qseecom_tee_set_bufs(struct qseecom_tee_call *call, const struct tee_
 			return ret;
 
 		/* An app that fills the buffer must not change an address with that. */
-		if (qseecom_tee_mem_overlaps(&bufs[i], req))
+		if (qseecom_tee_mem_shares_page(&bufs[i], req))
 			return -EINVAL;
 
 		ret = qseecom_tee_set_ref(call->refs, i, req->size, param[1].u.value.a,

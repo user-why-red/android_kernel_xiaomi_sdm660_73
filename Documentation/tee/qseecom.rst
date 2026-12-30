@@ -119,6 +119,11 @@ all other addresses. Older ones can't tell, and an app that takes an address fro
 its request may then be led to any memory. Only trusted programs should have
 access to the devices.
 
+The secure world gives an app access to whole pages of 4096 bytes. A buffer
+therefore has to start at such a page of the shared memory, and an app can also
+access what comes after the buffer in its last page. The driver doesn't copy that
+part, and refuses a buffer that has a page in common with the request.
+
 Protected memory
 ================
 

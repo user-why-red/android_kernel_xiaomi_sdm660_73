@@ -63,7 +63,8 @@ struct qcom_qseecom_image {
 /**
  * struct qcom_qseecom_buf - A buffer that a message refers to.
  * @offset: Where the message contains the physical address of the buffer.
- * @size:   Size of the buffer.
+ * @size:   Size of the buffer. The secure world only accepts whole pages of 4 KiB,
+ *          and the buffer has to start at one.
  * @is_64:  The address in the message has 64 bits, not 32.
  */
 struct qcom_qseecom_buf {

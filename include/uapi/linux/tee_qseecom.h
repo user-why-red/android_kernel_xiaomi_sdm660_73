@@ -55,8 +55,12 @@
  * [in]     param[n + 1].u.value.b	Size of the address, 4 or 8 bytes
  *
  * The driver writes the addresses into its copy of the request. They must not
- * overlap, and neither must a buffer and the request. What the app writes to its
- * response and to the buffers is there when the call returns.
+ * overlap. What the app writes to its response and to the buffers is there when
+ * the call returns.
+ *
+ * The secure world gives an app access to pages of 4096 bytes. A buffer has to
+ * start at such a page of the shared memory, and none of its pages may have a part
+ * of the request. The size can be any, but the app can access all of the last page.
  *
  * Calls that use the same shared memory wait for each other.
  *

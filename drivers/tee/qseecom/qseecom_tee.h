@@ -7,6 +7,7 @@
 
 #include <linux/completion.h>
 #include <linux/kref.h>
+#include <linux/sizes.h>
 #include <linux/tee_core.h>
 #include <linux/tee_qseecom.h>
 #include <linux/types.h>
@@ -14,6 +15,9 @@
 
 #include <linux/firmware/qcom/qcom_qseecom.h>
 #include <linux/firmware/qcom/qcom_tzmem.h>
+
+/* Page size of the secure world, whatever ours is */
+#define QSEECOM_TEE_PAGE_SIZE	SZ_4K
 
 /**
  * struct qseecom_tee - The driver.
@@ -139,7 +143,8 @@ int qseecom_tee_mem_get(struct qseecom_tee *qt, struct qseecom_tee_mem *mem,
 int qseecom_tee_mem_get_buf(struct qseecom_tee *qt, struct qseecom_tee_mem *mem,
 			    const struct tee_param *param);
 void qseecom_tee_mem_put(struct qseecom_tee_mem *mem);
-bool qseecom_tee_mem_overlaps(const struct qseecom_tee_mem *a, const struct qseecom_tee_mem *b);
+bool qseecom_tee_mem_shares_page(const struct qseecom_tee_mem *a,
+				 const struct qseecom_tee_mem *b);
 int qseecom_tee_mem_try_claim(struct qseecom_tee *qt, const struct qseecom_tee_mem *mems,
 			      unsigned int num_mems, const void *owner, bool keep);
 int qseecom_tee_mem_claim(struct qseecom_tee *qt, const struct qseecom_tee_mem *mems,

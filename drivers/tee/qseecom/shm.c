@@ -16,6 +16,7 @@
  *
  * Copyright (c) 2026, Santhosh <santhosh.user.why.red@gmail.com>
  */
+#include <linux/align.h>
 #include <linux/cleanup.h>
 #include <linux/dma-mapping.h>
 #include <linux/mm.h>
@@ -234,10 +235,14 @@ void qseecom_tee_mem_put(struct qseecom_tee_mem *mem)
 	mem->secure = NULL;
 }
 
-/* Check if two pieces have a byte of the same shared memory in common. */
-bool qseecom_tee_mem_overlaps(const struct qseecom_tee_mem *a, const struct qseecom_tee_mem *b)
+/* Check if a page of the secure world has something of both pieces. */
+bool qseecom_tee_mem_shares_page(const struct qseecom_tee_mem *a,
+				 const struct qseecom_tee_mem *b)
 {
-	return a->shm == b->shm && a->offs < b->offs + b->size && b->offs < a->offs + a->size;
+	size_t a_start = ALIGN_DOWN(a->offs, QSEECOM_TEE_PAGE_SIZE);
+	size_t b_start = ALIGN_DOWN(b->offs, QSEECOM_TEE_PAGE_SIZE);
+
+	return a->shm == b->shm && a_start < b->offs + b->size && b_start < a->offs + a->size;
 }
 
 /**

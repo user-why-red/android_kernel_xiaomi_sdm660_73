@@ -2579,6 +2579,13 @@ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
 	int ret;
 
 	/*
+	 * Legacy calls have no owner. The number for loading an app would be the
+	 * one that sets the boot address there.
+	 */
+	if (__get_convention() == SMC_CONVENTION_LEGACY)
+		return 0;
+
+	/*
 	 * Note: We do two steps of validation here: First, we try to query the
 	 * QSEECOM version as a check to see if the interface exists on this
 	 * device. Second, we check against known good devices (see comment in

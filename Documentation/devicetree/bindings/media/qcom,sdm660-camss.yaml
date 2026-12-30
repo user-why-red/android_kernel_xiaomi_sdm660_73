@@ -104,7 +104,8 @@ properties:
     $ref: /schemas/graph.yaml#/properties/ports
 
     description:
-      CSI input ports.
+      CSI input ports. A port has more than one endpoint if the board can have
+      different sensors there.
 
     properties:
       port@0:
@@ -113,8 +114,8 @@ properties:
         description:
           Input port for receiving CSI data.
 
-        properties:
-          endpoint:
+        patternProperties:
+          "^endpoint(@[0-9a-f])?$":
             $ref: video-interfaces.yaml#
             unevaluatedProperties: false
 
@@ -137,8 +138,8 @@ properties:
         description:
           Input port for receiving CSI data.
 
-        properties:
-          endpoint:
+        patternProperties:
+          "^endpoint(@[0-9a-f])?$":
             $ref: video-interfaces.yaml#
             unevaluatedProperties: false
 
@@ -161,8 +162,8 @@ properties:
         description:
           Input port for receiving CSI data.
 
-        properties:
-          endpoint:
+        patternProperties:
+          "^endpoint(@[0-9a-f])?$":
             $ref: video-interfaces.yaml#
             unevaluatedProperties: false
 
@@ -185,8 +186,8 @@ properties:
         description:
           Input port for receiving CSI data.
 
-        properties:
-          endpoint:
+        patternProperties:
+          "^endpoint(@[0-9a-f])?$":
             $ref: video-interfaces.yaml#
             unevaluatedProperties: false
 

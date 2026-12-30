@@ -63,6 +63,30 @@
 #define TEE_QSEECOM_CMD_SEND			0
 
 /*
+ * The same for apps that are written for the GlobalPlatform API. Such an app has
+ * sessions of its own, which are opened and closed with messages and have nothing
+ * to do with the session here. The driver doesn't look into the messages.
+ *
+ * They have 8 bytes for each buffer, a 32-bit address and a 32-bit size. The
+ * offset is that of the address, whose size is 4, and one more value is used:
+ *
+ * [in]     param[n + 1].u.value.c	Flags, TEE_QSEECOM_BUF_*
+ *
+ * No buffers can be passed when a session is closed. A command can only be
+ * cancelled when the app isn't in the middle of a call, the driver waits for that.
+ */
+#define TEE_QSEECOM_CMD_GP_OPEN_SESSION		1
+#define TEE_QSEECOM_CMD_GP_CLOSE_SESSION	2
+#define TEE_QSEECOM_CMD_GP_INVOKE		3
+#define TEE_QSEECOM_CMD_GP_CANCEL		4
+
+/*
+ * Give the app the address and size of a list with the buffer in it. This is how
+ * apps expect memory that only the secure world can access.
+ */
+#define TEE_QSEECOM_BUF_LIST			(1ULL << 0)
+
+/*
  * Functions for TEE_IOC_INVOKE on the privileged device, without a session
  */
 

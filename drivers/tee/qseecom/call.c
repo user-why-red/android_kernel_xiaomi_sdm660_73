@@ -16,6 +16,21 @@
 
 #include "qseecom_tee.h"
 
+/* What a message to a GlobalPlatform app has for each of its buffers */
+struct qseecom_tee_memref {
+	__le32 addr;
+	__le32 size;
+};
+
+/* A buffer in pieces, of which there can be more than one */
+struct qseecom_tee_list {
+	__le32 num;
+	__le32 addr;
+	__le32 size;
+};
+
+#define QSEECOM_TEE_LIST_SIZE	SZ_4K
+
 /**
  * struct qseecom_tee_session - An open app.
  * @ref:  One reference for the entry in the client, and one for each call.
@@ -79,6 +94,9 @@ static void qseecom_tee_call_release(struct kref *ref)
 		qseecom_tee_session_put(call->session);
 	for (i = 0; i < ARRAY_SIZE(call->mems); i++)
 		qseecom_tee_mem_put(&call->mems[i]);
+	for (i = 0; i < ARRAY_SIZE(call->lists); i++)
+		if (call->lists[i])
+			qcom_tzmem_free(call->lists[i]);
 
 	kfree(call);
 }
@@ -178,24 +196,28 @@ void qseecom_tee_call_get_image(struct qseecom_tee_call *call,
 	image->size = mem->size;
 }
 
-/* Check and note where a message has the address of its buffer number @num. */
+/*
+ * Check and note where a message has the address of its buffer number @num. With
+ * @memref it isn't just an address, but a &struct qseecom_tee_memref.
+ */
 int qseecom_tee_set_ref(struct qcom_qseecom_buf *refs, unsigned int num, size_t msg_size,
-			u64 offset, u64 width, const struct qseecom_tee_mem *mem)
+			u64 offset, u64 width, bool memref, const struct qseecom_tee_mem *mem)
 {
+	size_t room = memref ? sizeof(struct qseecom_tee_memref) : width;
 	unsigned int i;
 	u32 end;
 
-	if (width != sizeof(u32) && width != sizeof(u64))
+	if (width != sizeof(u32) && (memref || width != sizeof(u64)))
 		return -EINVAL;
-	if (msg_size < width || offset > msg_size - width)
+	if (msg_size < room || offset > msg_size - room)
 		return -EINVAL;
 	if (width == sizeof(u32) && qseecom_tee_mem_pa(mem) + mem->size - 1 > U32_MAX)
 		return -ERANGE;
 
 	/* Two that overlap would make up an address that isn't of any buffer. */
 	for (i = 0; i < num; i++) {
-		end = refs[i].offset + (refs[i].is_64 ? sizeof(u64) : sizeof(u32));
-		if (offset < end && refs[i].offset < offset + width)
+		end = refs[i].offset + (memref || refs[i].is_64 ? sizeof(u64) : sizeof(u32));
+		if (offset < end && refs[i].offset < offset + room)
 			return -EINVAL;
 	}
 
@@ -319,12 +341,69 @@ static int qseecom_tee_close_session(struct tee_context *ctx, u32 id)
 	return 0;
 }
 
+/*
+ * Have an app get a list of the pieces that a buffer consists of, as it expects it
+ * for memory that only the secure world can access. Ours is always in one piece.
+ */
+static int qseecom_tee_set_list(struct qseecom_tee_call *call, unsigned int num,
+				const struct qseecom_tee_mem *mem)
+{
+	struct qseecom_tee_list *list;
+
+	list = qcom_tzmem_alloc(call->qt->lists, QSEECOM_TEE_LIST_SIZE, GFP_KERNEL);
+	if (!list)
+		return -ENOMEM;
+	call->lists[num] = list;
+
+	if (upper_32_bits(qcom_tzmem_to_phys(list)))
+		return -ERANGE;
+
+	list->num = cpu_to_le32(1);
+	list->addr = cpu_to_le32(qseecom_tee_mem_pa(mem));
+	list->size = cpu_to_le32(mem->size);
+
+	return 0;
+}
+
+/* Tell the app where its buffers are, in our copy of the request. */
+static void qseecom_tee_put_bufs(struct qseecom_tee_call *call)
+{
+	const struct qseecom_tee_mem *bufs = &call->mems[QSEECOM_TEE_MEM_BUFS];
+	void *msg = qseecom_tee_mem_va(&call->mems[QSEECOM_TEE_MEM_REQ]);
+	struct qseecom_tee_memref memref;
+	unsigned int i;
+
+	for (i = 0; i < call->num_bufs; i++) {
+		if (!call->lists[i]) {
+			qseecom_tee_put_address(msg, &call->refs[i], qseecom_tee_mem_pa(&bufs[i]));
+			continue;
+		}
+
+		memref.addr = cpu_to_le32(qcom_tzmem_to_phys(call->lists[i]));
+		memref.size = cpu_to_le32(QSEECOM_TEE_LIST_SIZE);
+		memcpy(msg + call->refs[i].offset, &memref, sizeof(memref));
+	}
+	dma_wmb();
+}
+
+/* Userspace gets the request back, but has no use for the addresses. */
+static void qseecom_tee_clear_bufs(struct qseecom_tee_call *call)
+{
+	void *msg = qseecom_tee_mem_va(&call->mems[QSEECOM_TEE_MEM_REQ]);
+	unsigned int i;
+
+	for (i = 0; i < call->num_bufs; i++) {
+		if (call->lists[i])
+			memset(msg + call->refs[i].offset, 0, sizeof(struct qseecom_tee_memref));
+		else
+			qseecom_tee_put_address(msg, &call->refs[i], 0);
+	}
+}
+
 static int qseecom_tee_do_send(struct qseecom_tee_call *call)
 {
 	const struct qseecom_tee_mem *req = &call->mems[QSEECOM_TEE_MEM_REQ];
 	const struct qseecom_tee_mem *rsp = &call->mems[QSEECOM_TEE_MEM_RSP];
-	const struct qseecom_tee_mem *bufs = &call->mems[QSEECOM_TEE_MEM_BUFS];
-	void *msg = qseecom_tee_mem_va(req);
 	unsigned int i;
 	int ret;
 
@@ -332,16 +411,14 @@ static int qseecom_tee_do_send(struct qseecom_tee_call *call)
 	 * An app trusts the addresses that it gets. Userspace can't change them
 	 * here, and it doesn't need to know them either.
 	 */
-	for (i = 0; i < call->num_bufs; i++)
-		qseecom_tee_put_address(msg, &call->refs[i], qseecom_tee_mem_pa(&bufs[i]));
+	qseecom_tee_put_bufs(call);
 
-	ret = qcom_qseecom_send(call->session->app, QSEECOM_FUNC_SEND,
+	ret = qcom_qseecom_send(call->session->app, call->request,
 				qseecom_tee_mem_pa(req), req->size,
 				qseecom_tee_mem_pa(rsp), rsp->size,
 				call->refs, call->num_bufs);
 
-	for (i = 0; i < call->num_bufs; i++)
-		qseecom_tee_put_address(msg, &call->refs[i], 0);
+	qseecom_tee_clear_bufs(call);
 	for (i = 0; i < call->num_mems; i++)
 		qseecom_tee_mem_from_secure(&call->mems[i]);
 
@@ -353,13 +430,15 @@ static int qseecom_tee_set_bufs(struct qseecom_tee_call *call, const struct tee_
 {
 	const struct qseecom_tee_mem *req = &call->mems[QSEECOM_TEE_MEM_REQ];
 	struct qseecom_tee_mem *bufs = &call->mems[QSEECOM_TEE_MEM_BUFS];
+	bool memref = call->request != QSEECOM_FUNC_SEND;
 	unsigned int i;
 	int ret;
 
 	for (i = 0; i < num_bufs; i++, param += 2) {
 		if (param[0].attr != TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INOUT ||
 		    param[1].attr != TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INPUT ||
-		    param[1].u.value.c)
+		    param[1].u.value.c & ~TEE_QSEECOM_BUF_LIST ||
+		    (param[1].u.value.c && !memref))
 			return -EINVAL;
 
 		ret = qseecom_tee_mem_get(call->qt, &bufs[i], &param[0]);
@@ -371,9 +450,15 @@ static int qseecom_tee_set_bufs(struct qseecom_tee_call *call, const struct tee_
 			return -EINVAL;
 
 		ret = qseecom_tee_set_ref(call->refs, i, req->size, param[1].u.value.a,
-					  param[1].u.value.b, &bufs[i]);
+					  param[1].u.value.b, memref, &bufs[i]);
 		if (ret)
 			return ret;
+
+		if (param[1].u.value.c & TEE_QSEECOM_BUF_LIST) {
+			ret = qseecom_tee_set_list(call, i, &bufs[i]);
+			if (ret)
+				return ret;
+		}
 	}
 	call->num_bufs = num_bufs;
 	call->num_mems = QSEECOM_TEE_MEM_BUFS + num_bufs;
@@ -386,10 +471,32 @@ static int qseecom_tee_invoke(struct tee_context *ctx, struct tee_ioctl_invoke_a
 {
 	struct qseecom_tee *qt = tee_get_drvdata(ctx->teedev);
 	struct xarray *sessions = ctx->data;
+	enum qcom_scm_qseecom_func request;
 	struct qseecom_tee_call *call;
 	int ret;
 
-	if (arg->func != TEE_QSEECOM_CMD_SEND)
+	switch (arg->func) {
+	case TEE_QSEECOM_CMD_SEND:
+		request = QSEECOM_FUNC_SEND;
+		break;
+	case TEE_QSEECOM_CMD_GP_OPEN_SESSION:
+		request = QSEECOM_FUNC_GP_OPEN;
+		break;
+	case TEE_QSEECOM_CMD_GP_CLOSE_SESSION:
+		request = QSEECOM_FUNC_GP_CLOSE;
+		break;
+	case TEE_QSEECOM_CMD_GP_INVOKE:
+		request = QSEECOM_FUNC_GP_INVOKE;
+		break;
+	case TEE_QSEECOM_CMD_GP_CANCEL:
+		request = QSEECOM_FUNC_GP_CANCEL;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	/* There is nothing to operate on when a session is closed. */
+	if (request == QSEECOM_FUNC_GP_CLOSE && arg->num_params != 2)
 		return -EINVAL;
 
 	if (arg->num_params < 2 || arg->num_params % 2 ||
@@ -401,6 +508,7 @@ static int qseecom_tee_invoke(struct tee_context *ctx, struct tee_ioctl_invoke_a
 	call = qseecom_tee_call_alloc(qt, qseecom_tee_do_send);
 	if (!call)
 		return -ENOMEM;
+	call->request = request;
 
 	xa_lock(sessions);
 	call->session = xa_load(sessions, arg->session);

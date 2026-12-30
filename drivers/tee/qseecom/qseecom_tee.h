@@ -13,12 +13,14 @@
 #include <linux/workqueue.h>
 
 #include <linux/firmware/qcom/qcom_qseecom.h>
+#include <linux/firmware/qcom/qcom_tzmem.h>
 
 /**
  * struct qseecom_tee - The driver.
  * @qseecom:     The QSEECOM interface.
  * @dma_dev:     Device that shared memory is allocated for.
  * @pool:        Shared memory of both devices.
+ * @lists:       Memory for the lists that describe buffers.
  * @wq:          Runs everything that calls the secure world.
  * @teedev:      Device for clients.
  * @supp_teedev: Privileged device, for the services that apps need.
@@ -27,6 +29,7 @@ struct qseecom_tee {
 	struct qcom_qseecom *qseecom;
 	struct device *dma_dev;
 	struct tee_shm_pool *pool;
+	struct qcom_tzmem_pool *lists;
 	struct workqueue_struct *wq;
 	struct tee_device *teedev;
 	struct tee_device *supp_teedev;
@@ -80,7 +83,10 @@ enum qseecom_tee_mem_index {
  * @mems:     Memory for the secure world, see &enum qseecom_tee_mem_index. It is
  *            claimed for the call, and filled before @func runs.
  * @num_mems: Number of used entries in @mems.
+ * @request:  What the request is for.
  * @refs:     Where the request refers to its buffers.
+ * @lists:    For each of these buffers the list that the app gets instead of the
+ *            address, or NULL.
  * @num_bufs: Number of these buffers.
  *
  * A call that has been started has to be finished, and it can take as long as
@@ -102,7 +108,9 @@ struct qseecom_tee_call {
 	bool keep;
 	struct qseecom_tee_mem mems[QSEECOM_TEE_NUM_MEMS];
 	unsigned int num_mems;
+	enum qcom_scm_qseecom_func request;
 	struct qcom_qseecom_buf refs[QCOM_QSEECOM_MAX_BUFS];
+	void *lists[QCOM_QSEECOM_MAX_BUFS];
 	unsigned int num_bufs;
 };
 
@@ -117,7 +125,7 @@ void qseecom_tee_call_get_image(struct qseecom_tee_call *call,
 				struct qcom_qseecom_image *image);
 
 int qseecom_tee_set_ref(struct qcom_qseecom_buf *refs, unsigned int num, size_t msg_size,
-			u64 offset, u64 width, const struct qseecom_tee_mem *mem);
+			u64 offset, u64 width, bool memref, const struct qseecom_tee_mem *mem);
 void qseecom_tee_put_address(void *msg, const struct qcom_qseecom_buf *ref, phys_addr_t addr);
 
 extern const struct tee_driver_ops qseecom_tee_client_ops;

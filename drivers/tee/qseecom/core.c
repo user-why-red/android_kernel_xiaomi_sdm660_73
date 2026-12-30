@@ -32,6 +32,10 @@ static int qseecom_tee_probe(struct auxiliary_device *aux_dev,
 			     const struct auxiliary_device_id *id)
 {
 	struct qseecom_client *client = container_of(aux_dev, struct qseecom_client, aux_dev);
+	const struct qcom_tzmem_pool_config lists_config = {
+		.policy = QCOM_TZMEM_POLICY_ON_DEMAND,
+		.max_size = SZ_1M,
+	};
 	struct qseecom_tee *qt;
 	int ret;
 
@@ -55,10 +59,16 @@ static int qseecom_tee_probe(struct auxiliary_device *aux_dev,
 		goto err_destroy_wq;
 	}
 
+	qt->lists = qcom_tzmem_pool_new(&lists_config);
+	if (IS_ERR(qt->lists)) {
+		ret = PTR_ERR(qt->lists);
+		goto err_free_pool;
+	}
+
 	qt->teedev = tee_device_alloc(&qseecom_tee_client_desc, &aux_dev->dev, qt->pool, qt);
 	if (IS_ERR(qt->teedev)) {
 		ret = PTR_ERR(qt->teedev);
-		goto err_free_pool;
+		goto err_free_lists;
 	}
 
 	qt->supp_teedev = tee_device_alloc(&qseecom_tee_supp_desc, &aux_dev->dev, qt->pool, qt);
@@ -83,6 +93,8 @@ err_unregister_supp:
 	tee_device_unregister(qt->supp_teedev);
 err_unregister_client:
 	tee_device_unregister(qt->teedev);
+err_free_lists:
+	qcom_tzmem_pool_free(qt->lists);
 err_free_pool:
 	tee_shm_pool_free(qt->pool);
 err_destroy_wq:
@@ -102,6 +114,7 @@ static void qseecom_tee_remove(struct auxiliary_device *aux_dev)
 
 	/* Apps may still be on their way out. */
 	destroy_workqueue(qt->wq);
+	qcom_tzmem_pool_free(qt->lists);
 	tee_shm_pool_free(qt->pool);
 	kfree(qt);
 }

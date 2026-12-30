@@ -381,7 +381,7 @@ static int qseecom_tee_get_answer_bufs(struct tee_context *ctx,
 			return -EINVAL;
 
 		ret = qseecom_tee_set_ref(refs, i, listener->mem.size, param[i].u.value.a,
-					  param[i].u.value.b, &bufs[i]);
+					  param[i].u.value.b, false, &bufs[i]);
 		if (ret)
 			return ret;
 	}

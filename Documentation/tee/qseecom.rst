@@ -70,6 +70,11 @@ in the secure world though, keymaster in the first place, and have to stay. The
 driver doesn't know which ones, so their client has to say so when it opens them.
 ``TEE_IOC_INVOKE`` sends a request.
 
+Apps that are written for the GlobalPlatform API have sessions of their own. The
+client opens and closes them with messages that the driver passes on, but doesn't
+understand. So it can't close them for a client that dies. They end when the app
+is unloaded.
+
 ``/dev/teepriv[0-9]*`` is for the program that provides the services. It registers
 listeners with ``TEE_IOC_INVOKE``, waits for requests with ``TEE_IOC_SUPPL_RECV``
 and answers them with ``TEE_IOC_SUPPL_SEND``. It should have a thread that waits

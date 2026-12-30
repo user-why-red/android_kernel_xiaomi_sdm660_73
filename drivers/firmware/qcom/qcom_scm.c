@@ -107,6 +107,7 @@ enum qcom_scm_qseecom_tz_cmd_app_mgr {
 	QSEECOM_TZ_CMD_APP_START		= 1,
 	QSEECOM_TZ_CMD_APP_SHUTDOWN		= 2,
 	QSEECOM_TZ_CMD_APP_LOOKUP		= 3,
+	QSEECOM_TZ_CMD_APP_REGION		= 5,
 	QSEECOM_TZ_CMD_LOAD_LIBRARY		= 7,
 };
 
@@ -2609,6 +2610,41 @@ static const struct of_device_id qcom_scm_qseecom_allowlist[] __maybe_unused = {
 	{ }
 };
 
+/*
+ * Tell the secure world where it can run apps, if the bootloader hasn't done it. It
+ * takes the memory away from us then.
+ */
+static int qcom_scm_qseecom_set_region(struct qcom_scm *scm)
+{
+	struct qcom_scm_qseecom_resp resp = {};
+	struct qcom_scm_desc desc = {
+		.owner = QSEECOM_TZ_OWNER_QSEE_OS,
+		.svc = QSEECOM_TZ_SVC_APP_MGR,
+		.cmd = QSEECOM_TZ_CMD_APP_REGION,
+		.arginfo = QCOM_SCM_ARGS(2, QCOM_SCM_RW, QCOM_SCM_VAL),
+	};
+	struct reserved_mem *rmem;
+	int ret;
+
+	struct device_node *np __free(device_node) =
+		of_parse_phandle(scm->dev->of_node, "qcom,qseecom-apps-region", 0);
+	if (!np)
+		return 0;
+
+	rmem = of_reserved_mem_lookup(np);
+	if (!rmem)
+		return -EINVAL;
+
+	desc.args[0] = rmem->base;
+	desc.args[1] = rmem->size;
+
+	ret = qcom_scm_qseecom_call_app(&desc, &resp);
+	if (ret)
+		return ret;
+
+	return resp.result == QSEECOM_RESULT_SUCCESS ? 0 : -EIO;
+}
+
 static bool qseecom_untested;
 module_param_unsafe(qseecom_untested, bool, 0444);
 MODULE_PARM_DESC(qseecom_untested, "Use QSEECOM on machines where nobody has tested it (default: false)");
@@ -2658,6 +2694,12 @@ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
 			return 0;
 		}
 		dev_warn(scm->dev, "qseecom: untested machine, using it anyway\n");
+	}
+
+	ret = qcom_scm_qseecom_set_region(scm);
+	if (ret) {
+		dev_err(scm->dev, "qseecom: no memory for apps: %d\n", ret);
+		return 0;
 	}
 
 	/*

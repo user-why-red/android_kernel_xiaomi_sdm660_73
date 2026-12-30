@@ -55,6 +55,13 @@ to one app while another app waits for its listener. This can't be found out, so
 the list has it too, and other machines get one call after the other. The
 downstream device trees have it as ``qcom,qsee-reentrancy-support``.
 
+Apps run in a part of the memory that the secure world has to know. A bootloader
+that uses apps itself has told it already. It tells Android's kernel so with
+``androidboot.keymaster=1``, or the downstream device tree has the property
+``qcom,appsbl-qseecom-support``. Otherwise the kernel has to do it, and the device
+tree needs ``qcom,qseecom-apps-region``. The downstream device tree has the address
+as ``secapp-region``.
+
 Interface for userspace
 =======================
 

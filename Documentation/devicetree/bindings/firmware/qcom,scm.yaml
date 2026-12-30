@@ -115,6 +115,13 @@ properties:
       Phandle to the memory region reserved for the shared memory bridge to TZ.
     maxItems: 1
 
+  qcom,qseecom-apps-region:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      Phandle to the reserved memory where the secure world runs QSEECOM apps.
+      Only for boards whose bootloader hasn't told the secure world about it,
+      since that can be done only once.
+
   qcom,sdi-enabled:
     description:
       Indicates that the SDI (Secure Debug Image) has been enabled by TZ

@@ -94,7 +94,13 @@ enum qcom_scm_qseecom_tz_svc {
 
 enum qcom_scm_qseecom_tz_cmd_app {
 	QSEECOM_TZ_CMD_APP_SEND			= 1,
+	QSEECOM_TZ_CMD_APP_GP_OPEN		= 2,
+	QSEECOM_TZ_CMD_APP_GP_CLOSE		= 3,
+	QSEECOM_TZ_CMD_APP_GP_INVOKE		= 4,
+	QSEECOM_TZ_CMD_APP_GP_CANCEL		= 5,
 	QSEECOM_TZ_CMD_APP_SEND_SG		= 6,
+	QSEECOM_TZ_CMD_APP_GP_OPEN_SG		= 7,
+	QSEECOM_TZ_CMD_APP_GP_INVOKE_SG		= 9,
 };
 
 enum qcom_scm_qseecom_tz_cmd_app_mgr {
@@ -2326,21 +2332,49 @@ bool qcom_scm_qseecom_has_sg_table(void)
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_has_sg_table);
 
+/* The calls for each function, with and without a table of buffers */
+static const struct {
+	u8 cmd;
+	u8 cmd_sg;
+} qcom_scm_qseecom_funcs[] = {
+	[QSEECOM_FUNC_SEND] = {
+		.cmd = QSEECOM_TZ_CMD_APP_SEND,
+		.cmd_sg = QSEECOM_TZ_CMD_APP_SEND_SG,
+	},
+	[QSEECOM_FUNC_GP_OPEN] = {
+		.cmd = QSEECOM_TZ_CMD_APP_GP_OPEN,
+		.cmd_sg = QSEECOM_TZ_CMD_APP_GP_OPEN_SG,
+	},
+	[QSEECOM_FUNC_GP_CLOSE] = {
+		.cmd = QSEECOM_TZ_CMD_APP_GP_CLOSE,
+	},
+	[QSEECOM_FUNC_GP_INVOKE] = {
+		.cmd = QSEECOM_TZ_CMD_APP_GP_INVOKE,
+		.cmd_sg = QSEECOM_TZ_CMD_APP_GP_INVOKE_SG,
+	},
+	[QSEECOM_FUNC_GP_CANCEL] = {
+		.cmd = QSEECOM_TZ_CMD_APP_GP_CANCEL,
+	},
+};
+
 /**
  * qcom_scm_qseecom_send() - Send a request to an app.
  * @app_id:     ID of the app.
+ * @func:       What the app has to do with it.
  * @req:        Physical address of the request.
  * @req_size:   Size of the request.
  * @rsp:        Physical address of the buffer for the response of the app.
  * @rsp_size:   Size of that buffer.
  * @table:      Physical address of the table of buffers, or 0 for a call
- *              without one. See qcom_scm_qseecom_has_sg_table().
+ *              without one. See qcom_scm_qseecom_has_sg_table(). It is left out
+ *              if the secure world doesn't take one for this function.
  * @table_size: Size of the table.
  * @resp:       Response of the secure world.
  *
  * Return: Zero if the call was made, negative errno otherwise.
  */
-int qcom_scm_qseecom_send(u32 app_id, phys_addr_t req, u32 req_size,
+int qcom_scm_qseecom_send(u32 app_id, enum qcom_scm_qseecom_func func,
+			  phys_addr_t req, u32 req_size,
 			  phys_addr_t rsp, u32 rsp_size,
 			  phys_addr_t table, u32 table_size,
 			  struct qcom_scm_qseecom_resp *resp)
@@ -2348,7 +2382,7 @@ int qcom_scm_qseecom_send(u32 app_id, phys_addr_t req, u32 req_size,
 	struct qcom_scm_desc desc = {
 		.owner = QSEECOM_TZ_OWNER_TZ_APPS,
 		.svc = QSEECOM_TZ_SVC_APP_ID_PLACEHOLDER,
-		.cmd = QSEECOM_TZ_CMD_APP_SEND,
+		.cmd = qcom_scm_qseecom_funcs[func].cmd,
 		.arginfo = QCOM_SCM_ARGS(5, QCOM_SCM_VAL,
 					 QCOM_SCM_RW, QCOM_SCM_VAL,
 					 QCOM_SCM_RW, QCOM_SCM_VAL),
@@ -2359,8 +2393,8 @@ int qcom_scm_qseecom_send(u32 app_id, phys_addr_t req, u32 req_size,
 		.args[4] = rsp_size,
 	};
 
-	if (table) {
-		desc.cmd = QSEECOM_TZ_CMD_APP_SEND_SG;
+	if (table && qcom_scm_qseecom_funcs[func].cmd_sg) {
+		desc.cmd = qcom_scm_qseecom_funcs[func].cmd_sg;
 		desc.arginfo = QCOM_SCM_ARGS(7, QCOM_SCM_VAL,
 					     QCOM_SCM_RW, QCOM_SCM_VAL,
 					     QCOM_SCM_RW, QCOM_SCM_VAL,

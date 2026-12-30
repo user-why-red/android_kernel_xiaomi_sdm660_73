@@ -619,6 +619,8 @@ EXPORT_SYMBOL_GPL(qcom_qseecom_load_library);
 /**
  * qcom_qseecom_send() - Send a request to an app and wait for its response.
  * @app:      The app.
+ * @func:     What the request is for. This only selects the call. A session of a
+ *            GlobalPlatform app is known to the app and its client alone.
  * @req:      Physical address of the request.
  * @req_size: Size of the request.
  * @rsp:      Physical address of the buffer for the response.
@@ -632,7 +634,7 @@ EXPORT_SYMBOL_GPL(qcom_qseecom_load_library);
  *
  * Return: Zero on success, negative errno on failure.
  */
-int qcom_qseecom_send(struct qcom_qseecom_app *app,
+int qcom_qseecom_send(struct qcom_qseecom_app *app, enum qcom_scm_qseecom_func func,
 		      phys_addr_t req, u32 req_size,
 		      phys_addr_t rsp, u32 rsp_size,
 		      const struct qcom_qseecom_buf *bufs, unsigned int num_bufs)
@@ -658,7 +660,7 @@ int qcom_qseecom_send(struct qcom_qseecom_app *app,
 
 	do {
 		qseecom_wait(qseecom, qseecom_can_send(qseecom, app));
-		ret = qcom_scm_qseecom_send(app->id, req, req_size, rsp, rsp_size,
+		ret = qcom_scm_qseecom_send(app->id, func, req, req_size, rsp, rsp_size,
 					    table ? qcom_tzmem_to_phys(table) : 0,
 					    table ? QSEECOM_SG_TABLE_SIZE : 0, &resp);
 	} while (qseecom_try_again(qseecom, ret, &retries));
@@ -837,7 +839,8 @@ int qcom_qseecom_app_send(struct qseecom_client *client,
 			  void *req, size_t req_size,
 			  void *rsp, size_t rsp_size)
 {
-	return qcom_qseecom_send(client->app, qcom_tzmem_to_phys(req), req_size,
+	return qcom_qseecom_send(client->app, QSEECOM_FUNC_SEND,
+				 qcom_tzmem_to_phys(req), req_size,
 				 qcom_tzmem_to_phys(rsp), rsp_size, NULL, 0);
 }
 EXPORT_SYMBOL_GPL(qcom_qseecom_app_send);

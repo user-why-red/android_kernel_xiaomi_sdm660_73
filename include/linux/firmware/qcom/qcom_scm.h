@@ -193,6 +193,22 @@ struct qcom_scm_qseecom_resp {
 	u32 data;
 };
 
+/**
+ * enum qcom_scm_qseecom_func - What a request to an app is for.
+ * @QSEECOM_FUNC_SEND:      A command for a plain app.
+ * @QSEECOM_FUNC_GP_OPEN:   Open a session with a GlobalPlatform app.
+ * @QSEECOM_FUNC_GP_CLOSE:  Close such a session.
+ * @QSEECOM_FUNC_GP_INVOKE: Invoke a command in a session.
+ * @QSEECOM_FUNC_GP_CANCEL: Ask to cancel a command.
+ */
+enum qcom_scm_qseecom_func {
+	QSEECOM_FUNC_SEND,
+	QSEECOM_FUNC_GP_OPEN,
+	QSEECOM_FUNC_GP_CLOSE,
+	QSEECOM_FUNC_GP_INVOKE,
+	QSEECOM_FUNC_GP_CANCEL,
+};
+
 #ifdef CONFIG_QCOM_QSEECOM
 
 int qcom_scm_qseecom_app_get_id(const char *app_name, u32 *app_id);
@@ -202,7 +218,8 @@ int qcom_scm_qseecom_app_shutdown(u32 app_id, struct qcom_scm_qseecom_resp *resp
 int qcom_scm_qseecom_load_library(phys_addr_t image, u32 mdt_size, u32 image_size,
 				  struct qcom_scm_qseecom_resp *resp);
 bool qcom_scm_qseecom_has_sg_table(void);
-int qcom_scm_qseecom_send(u32 app_id, phys_addr_t req, u32 req_size,
+int qcom_scm_qseecom_send(u32 app_id, enum qcom_scm_qseecom_func func,
+			  phys_addr_t req, u32 req_size,
 			  phys_addr_t rsp, u32 rsp_size,
 			  phys_addr_t table, u32 table_size,
 			  struct qcom_scm_qseecom_resp *resp);

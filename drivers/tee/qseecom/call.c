@@ -335,7 +335,8 @@ static int qseecom_tee_do_send(struct qseecom_tee_call *call)
 	for (i = 0; i < call->num_bufs; i++)
 		qseecom_tee_put_address(msg, &call->refs[i], qseecom_tee_mem_pa(&bufs[i]));
 
-	ret = qcom_qseecom_send(call->session->app, qseecom_tee_mem_pa(req), req->size,
+	ret = qcom_qseecom_send(call->session->app, QSEECOM_FUNC_SEND,
+				qseecom_tee_mem_pa(req), req->size,
 				qseecom_tee_mem_pa(rsp), rsp->size,
 				call->refs, call->num_bufs);
 

@@ -188,10 +188,62 @@ static void v4l2_device_release_subdev_node(struct video_device *vdev)
 	kfree(vdev);
 }
 
+int __v4l2_device_register_subdev_node(struct v4l2_device *v4l2_dev,
+				       struct v4l2_subdev *sd, bool read_only)
+{
+	struct video_device *vdev;
+	int err;
+
+	if (!(sd->flags & V4L2_SUBDEV_FL_HAS_DEVNODE))
+		return 0;
+
+	if (sd->devnode)
+		return 0;
+
+	vdev = kzalloc_obj(*vdev);
+	if (!vdev)
+		return -ENOMEM;
+
+	video_set_drvdata(vdev, sd);
+	strscpy(vdev->name, sd->name, sizeof(vdev->name));
+	vdev->dev_parent = sd->dev;
+	vdev->v4l2_dev = v4l2_dev;
+	vdev->fops = &v4l2_subdev_fops;
+	vdev->release = v4l2_device_release_subdev_node;
+	vdev->ctrl_handler = sd->ctrl_handler;
+	if (read_only)
+		set_bit(V4L2_FL_SUBDEV_RO_DEVNODE, &vdev->flags);
+	sd->devnode = vdev;
+	err = __video_register_device(vdev, VFL_TYPE_SUBDEV, -1, 1, sd->owner);
+	if (err < 0) {
+		sd->devnode = NULL;
+		kfree(vdev);
+		return err;
+	}
+#if defined(CONFIG_MEDIA_CONTROLLER)
+	sd->entity.info.dev.major = VIDEO_MAJOR;
+	sd->entity.info.dev.minor = vdev->minor;
+
+	/* Interface is created by __video_register_device() */
+	if (vdev->v4l2_dev->mdev) {
+		struct media_link *link;
+
+		link = media_create_intf_link(&sd->entity,
+					      &vdev->intf_devnode->intf,
+					      MEDIA_LNK_FL_ENABLED |
+					      MEDIA_LNK_FL_IMMUTABLE);
+		if (!link)
+			return -ENOMEM;
+	}
+#endif
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(__v4l2_device_register_subdev_node);
+
 int __v4l2_device_register_subdev_nodes(struct v4l2_device *v4l2_dev,
 					bool read_only)
 {
-	struct video_device *vdev;
 	struct v4l2_subdev *sd;
 	int err;
 
@@ -199,49 +251,10 @@ int __v4l2_device_register_subdev_nodes(struct v4l2_device *v4l2_dev,
 	 * V4L2_SUBDEV_FL_HAS_DEVNODE flag.
 	 */
 	list_for_each_entry(sd, &v4l2_dev->subdevs, list) {
-		if (!(sd->flags & V4L2_SUBDEV_FL_HAS_DEVNODE))
-			continue;
-
-		if (sd->devnode)
-			continue;
-
-		vdev = kzalloc_obj(*vdev);
-		if (!vdev)
-			return -ENOMEM;
-
-		video_set_drvdata(vdev, sd);
-		strscpy(vdev->name, sd->name, sizeof(vdev->name));
-		vdev->dev_parent = sd->dev;
-		vdev->v4l2_dev = v4l2_dev;
-		vdev->fops = &v4l2_subdev_fops;
-		vdev->release = v4l2_device_release_subdev_node;
-		vdev->ctrl_handler = sd->ctrl_handler;
-		if (read_only)
-			set_bit(V4L2_FL_SUBDEV_RO_DEVNODE, &vdev->flags);
-		sd->devnode = vdev;
-		err = __video_register_device(vdev, VFL_TYPE_SUBDEV, -1, 1,
-					      sd->owner);
-		if (err < 0) {
-			sd->devnode = NULL;
-			kfree(vdev);
+		err = __v4l2_device_register_subdev_node(v4l2_dev, sd,
+							 read_only);
+		if (err < 0)
 			return err;
-		}
-#if defined(CONFIG_MEDIA_CONTROLLER)
-		sd->entity.info.dev.major = VIDEO_MAJOR;
-		sd->entity.info.dev.minor = vdev->minor;
-
-		/* Interface is created by __video_register_device() */
-		if (vdev->v4l2_dev->mdev) {
-			struct media_link *link;
-
-			link = media_create_intf_link(&sd->entity,
-						      &vdev->intf_devnode->intf,
-						      MEDIA_LNK_FL_ENABLED |
-						      MEDIA_LNK_FL_IMMUTABLE);
-			if (!link)
-				return -ENOMEM;
-		}
-#endif
 	}
 
 	return 0;

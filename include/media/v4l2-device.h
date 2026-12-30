@@ -175,6 +175,49 @@ int __must_check __v4l2_device_register_subdev(struct v4l2_device *v4l2_dev,
 void v4l2_device_unregister_subdev(struct v4l2_subdev *sd);
 
 /**
+ * __v4l2_device_register_subdev_node - Registers a device node for one subdev
+ *	of the v4l2 device, if it is marked with the
+ *	%V4L2_SUBDEV_FL_HAS_DEVNODE flag and doesn't have one yet.
+ *
+ * @v4l2_dev: pointer to struct v4l2_device
+ * @sd: pointer to &struct v4l2_subdev, registered with @v4l2_dev
+ * @read_only: subdevice read-only flag. True to register the subdevice
+ *	device node in read-only mode, false to allow full access to the
+ *	subdevice userspace API.
+ *
+ * The device node is unregistered together with the subdev. That is also the
+ * case if this function fails, the caller has to unregister the subdev then.
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int __must_check
+__v4l2_device_register_subdev_node(struct v4l2_device *v4l2_dev,
+				   struct v4l2_subdev *sd, bool read_only);
+
+/**
+ * v4l2_device_register_subdev_node - Registers a device node for one subdev
+ *	with unrestricted access to the subdevice userspace operations
+ *
+ * Internally calls __v4l2_device_register_subdev_node(). See its documentation
+ * for more details.
+ *
+ * @v4l2_dev: pointer to struct v4l2_device
+ * @sd: pointer to &struct v4l2_subdev, registered with @v4l2_dev
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+static inline int __must_check
+v4l2_device_register_subdev_node(struct v4l2_device *v4l2_dev,
+				 struct v4l2_subdev *sd)
+{
+#if defined(CONFIG_VIDEO_V4L2_SUBDEV_API)
+	return __v4l2_device_register_subdev_node(v4l2_dev, sd, false);
+#else
+	return 0;
+#endif
+}
+
+/**
  * __v4l2_device_register_subdev_nodes - Registers device nodes for
  *      all subdevs of the v4l2 device that are marked with the
  *      %V4L2_SUBDEV_FL_HAS_DEVNODE flag.

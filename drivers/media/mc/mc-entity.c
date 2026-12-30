@@ -1565,8 +1565,10 @@ struct media_intf_devnode *media_devnode_create(struct media_device *mdev,
 	devnode->major = major;
 	devnode->minor = minor;
 
+	mutex_lock(&mdev->graph_mutex);
 	media_interface_init(mdev, &devnode->intf, MEDIA_GRAPH_INTF_DEVNODE,
 			     type, flags);
+	mutex_unlock(&mdev->graph_mutex);
 
 	return devnode;
 }
@@ -1574,8 +1576,16 @@ EXPORT_SYMBOL_GPL(media_devnode_create);
 
 void media_devnode_remove(struct media_intf_devnode *devnode)
 {
-	media_remove_intf_links(&devnode->intf);
-	media_gobj_destroy(&devnode->intf.graph_obj);
+	struct media_device *mdev = devnode->intf.graph_obj.mdev;
+
+	/* An interface that isn't registered has no links either. */
+	if (mdev) {
+		mutex_lock(&mdev->graph_mutex);
+		__media_remove_intf_links(&devnode->intf);
+		media_gobj_destroy(&devnode->intf.graph_obj);
+		mutex_unlock(&mdev->graph_mutex);
+	}
+
 	kfree(devnode);
 }
 EXPORT_SYMBOL_GPL(media_devnode_remove);
@@ -1584,19 +1594,23 @@ struct media_link *media_create_intf_link(struct media_entity *entity,
 					    struct media_interface *intf,
 					    u32 flags)
 {
+	struct media_device *mdev = intf->graph_obj.mdev;
 	struct media_link *link;
 
+	mutex_lock(&mdev->graph_mutex);
 	link = media_add_link(&intf->links);
-	if (link == NULL)
+	if (!link) {
+		mutex_unlock(&mdev->graph_mutex);
 		return NULL;
+	}
 
 	link->intf = intf;
 	link->entity = entity;
 	link->flags = flags | MEDIA_LNK_FL_INTERFACE_LINK;
 
 	/* Initialize graph object embedded at the new link */
-	media_gobj_create(intf->graph_obj.mdev, MEDIA_GRAPH_LINK,
-			&link->graph_obj);
+	media_gobj_create(mdev, MEDIA_GRAPH_LINK, &link->graph_obj);
+	mutex_unlock(&mdev->graph_mutex);
 
 	return link;
 }
@@ -1651,11 +1665,15 @@ EXPORT_SYMBOL_GPL(media_remove_intf_links);
 struct media_link *media_create_ancillary_link(struct media_entity *primary,
 					       struct media_entity *ancillary)
 {
+	struct media_device *mdev = primary->graph_obj.mdev;
 	struct media_link *link;
 
+	mutex_lock(&mdev->graph_mutex);
 	link = media_add_link(&primary->links);
-	if (!link)
+	if (!link) {
+		mutex_unlock(&mdev->graph_mutex);
 		return ERR_PTR(-ENOMEM);
+	}
 
 	link->gobj0 = &primary->graph_obj;
 	link->gobj1 = &ancillary->graph_obj;
@@ -1663,8 +1681,8 @@ struct media_link *media_create_ancillary_link(struct media_entity *primary,
 		      MEDIA_LNK_FL_ANCILLARY_LINK;
 
 	/* Initialize graph object embedded in the new link */
-	media_gobj_create(primary->graph_obj.mdev, MEDIA_GRAPH_LINK,
-			  &link->graph_obj);
+	media_gobj_create(mdev, MEDIA_GRAPH_LINK, &link->graph_obj);
+	mutex_unlock(&mdev->graph_mutex);
 
 	return link;
 }

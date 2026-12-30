@@ -93,6 +93,11 @@ are linked to, which has to be there before the first app: there is one for
 cmnlib64. On many phones the bootloader has loaded the first one already for an app
 of its own.
 
+The secure world uses the listener for the RPMB itself as well. It keeps the
+versions of apps there, so that nobody can go back to an older one. SDM636 writes
+to that table while it loads an app that is new to it, and refuses the app if
+that fails. So this listener should be there before the first app, too.
+
 Images come as several files, one with the extension .mdt and others with .b00,
 .b01 and so on. The secure world wants all of them in one piece, the .mdt file
 first.

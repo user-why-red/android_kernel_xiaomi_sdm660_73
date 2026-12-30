@@ -122,19 +122,41 @@ struct qcom_qseecom_app {
 			     mutex_lock(&(qseecom)->lock)))
 
 /*
- * Check if a call has to be repeated because the secure world was busy. The lock
- * is released before, since another call may need it to pass on the answer that
- * the secure world is waiting for.
+ * Release the lock for a moment, since another call may need it to pass on the
+ * answer that a busy secure world is waiting for.
  */
+static void qseecom_pause(struct qcom_qseecom *qseecom)
+{
+	mutex_unlock(&qseecom->lock);
+	msleep(QSEECOM_BUSY_WAIT_MS);
+	mutex_lock(&qseecom->lock);
+}
+
+/* Check if a call has to be repeated because the secure world was busy. */
 static bool qseecom_try_again(struct qcom_qseecom *qseecom, int ret, unsigned int *retries)
 {
 	if (ret != -EBUSY || *retries == QSEECOM_BUSY_RETRIES)
 		return false;
 
 	(*retries)++;
-	mutex_unlock(&qseecom->lock);
-	msleep(QSEECOM_BUSY_WAIT_MS);
-	mutex_lock(&qseecom->lock);
+	qseecom_pause(qseecom);
+
+	return true;
+}
+
+/*
+ * The same for a call that lets an app go on which waits in the secure world.
+ * Nobody else can do that, and the app would be stuck without it, so never give
+ * up. The secure world hasn't taken a call that it was too busy for.
+ */
+static bool qseecom_must_try_again(struct qcom_qseecom *qseecom, int ret, unsigned int *retries)
+{
+	if (ret != -EBUSY)
+		return false;
+
+	if (++*retries == QSEECOM_BUSY_RETRIES)
+		dev_warn(qseecom->dev, "the secure world is busy, an app has to wait\n");
+	qseecom_pause(qseecom);
 
 	return true;
 }
@@ -238,7 +260,7 @@ static int qseecom_serve(struct qcom_qseecom *qseecom, struct qcom_scm_qseecom_r
 		ret = qcom_scm_qseecom_listener_respond(id, status, table,
 							table ? QSEECOM_SG_TABLE_SIZE : 0,
 							resp);
-	} while (qseecom_try_again(qseecom, ret, &retries));
+	} while (qseecom_must_try_again(qseecom, ret, &retries));
 	if (ret)
 		dev_err(qseecom->dev, "failed to answer for listener %#x: %d\n", id, ret);
 
@@ -285,7 +307,7 @@ static int qseecom_unblock(struct qcom_qseecom *qseecom, struct qcom_qseecom_app
 		/* It can't be freed meanwhile, that needs all calls to be finished. */
 		qseecom_wait(qseecom, listener->state == QCOM_QSEECOM_LISTENER_IDLE);
 		ret = qseecom_continue(qseecom, app, session, resp);
-	} while (qseecom_try_again(qseecom, ret, &retries));
+	} while (qseecom_must_try_again(qseecom, ret, &retries));
 	if (ret)
 		dev_err(qseecom->dev, "failed to continue a blocked call: %d\n", ret);
 

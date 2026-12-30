@@ -41,6 +41,19 @@ config VIDEO_APTINA_PLL
 config VIDEO_CCS_PLL
 	tristate
 
+config VIDEO_CAMERA_OF_PROBER
+	tristate "Prober for camera modules with different sensors"
+	depends on OF
+	select OF_DYNAMIC
+	help
+	  Some boards, mostly phones, are built with camera modules from
+	  several makers that have different sensors. Say Y here to find out
+	  at boot which of the sensors in the device tree are there. Without
+	  it, the affected cameras of such a board don't work.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called camera-of-prober.
+
 config VIDEO_ALVIUM_CSI2
 	tristate "Allied Vision ALVIUM MIPI CSI-2 camera support"
 	select V4L2_CCI_I2C

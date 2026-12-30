@@ -5823,6 +5823,13 @@ L:	cake@lists.bufferbloat.net (moderated for non-subscribers)
 S:	Maintained
 F:	net/sched/sch_cake.c
 
+CAMERA MODULE OF PROBER
+M:	Santhosh <santhosh.user.why.red@gmail.com>
+L:	linux-media@vger.kernel.org
+S:	Maintained
+T:	git git://linuxtv.org/media.git
+F:	drivers/media/i2c/camera-of-prober.c
+
 CAN NETWORK DRIVERS
 M:	Marc Kleine-Budde <mkl@pengutronix.de>
 M:	Vincent Mailhol <mailhol@kernel.org>

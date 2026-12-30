@@ -441,7 +441,7 @@ static int qseecom_tee_set_bufs(struct qseecom_tee_call *call, const struct tee_
 		    (param[1].u.value.c && !memref))
 			return -EINVAL;
 
-		ret = qseecom_tee_mem_get(call->qt, &bufs[i], &param[0]);
+		ret = qseecom_tee_mem_get_buf(call->qt, &bufs[i], &param[0]);
 		if (ret)
 			return ret;
 

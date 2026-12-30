@@ -40,7 +40,8 @@ struct qseecom_tee_secure;
 /**
  * struct qseecom_tee_mem - A piece of shared memory, with a reference to it.
  * @shm:    The shared memory, or NULL.
- * @secure: The part of it that the secure world gets.
+ * @secure: The part of it that the secure world gets, or NULL for protected
+ *          memory. That has only one part, and we can't access it.
  * @offs:   Start of the piece.
  * @size:   Size of the piece.
  */
@@ -135,6 +136,8 @@ int qseecom_tee_mem_init(struct qseecom_tee *qt, struct qseecom_tee_mem *mem,
 			 struct tee_shm *shm, size_t offs, size_t size);
 int qseecom_tee_mem_get(struct qseecom_tee *qt, struct qseecom_tee_mem *mem,
 			const struct tee_param *param);
+int qseecom_tee_mem_get_buf(struct qseecom_tee *qt, struct qseecom_tee_mem *mem,
+			    const struct tee_param *param);
 void qseecom_tee_mem_put(struct qseecom_tee_mem *mem);
 bool qseecom_tee_mem_overlaps(const struct qseecom_tee_mem *a, const struct qseecom_tee_mem *b);
 int qseecom_tee_mem_try_claim(struct qseecom_tee *qt, const struct qseecom_tee_mem *mems,
@@ -151,5 +154,13 @@ void qseecom_tee_mem_to_secure(const struct qseecom_tee_mem *mem);
 void qseecom_tee_mem_from_secure(const struct qseecom_tee_mem *mem);
 
 struct tee_shm_pool *qseecom_tee_pool_alloc(struct device *dma_dev);
+
+#if IS_ENABLED(CONFIG_TEE_DMABUF_HEAPS)
+void qseecom_tee_register_heaps(struct qseecom_tee *qt);
+#else
+static inline void qseecom_tee_register_heaps(struct qseecom_tee *qt)
+{
+}
+#endif
 
 #endif /* QSEECOM_TEE_H */

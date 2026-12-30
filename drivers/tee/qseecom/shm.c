@@ -205,6 +205,27 @@ int qseecom_tee_mem_get(struct qseecom_tee *qt, struct qseecom_tee_mem *mem,
 				    param->u.memref.size);
 }
 
+/* The same for a buffer that a message refers to, which can be protected memory. */
+int qseecom_tee_mem_get_buf(struct qseecom_tee *qt, struct qseecom_tee_mem *mem,
+			    const struct tee_param *param)
+{
+	struct tee_shm *shm = param->u.memref.shm;
+
+	if (!shm || !(shm->flags & TEE_SHM_DMA_BUF))
+		return qseecom_tee_mem_get(qt, mem, param);
+
+	if (!param->u.memref.size)
+		return -EINVAL;
+
+	refcount_inc(&shm->refcount);
+	mem->shm = shm;
+	mem->secure = NULL;
+	mem->offs = param->u.memref.shm_offs;
+	mem->size = param->u.memref.size;
+
+	return 0;
+}
+
 void qseecom_tee_mem_put(struct qseecom_tee_mem *mem)
 {
 	if (mem->shm)
@@ -228,7 +249,8 @@ bool qseecom_tee_mem_overlaps(const struct qseecom_tee_mem *a, const struct qsee
  * @keep:     The memory is claimed until further notice, not just for a call.
  *
  * One owner at a time can use the secure part of shared memory, since another
- * one would write to it while the secure world does.
+ * one would write to it while the secure world does. Nothing has to be claimed of
+ * protected memory, which only the secure world writes to.
  *
  * Return: Zero on success, -EAGAIN if another owner is going to release the
  * memory, -EBUSY if it keeps it.
@@ -244,12 +266,14 @@ int qseecom_tee_mem_try_claim(struct qseecom_tee *qt, const struct qseecom_tee_m
 
 	for (i = 0; i < num_mems; i++) {
 		secure = mems[i].secure;
-		if (secure->owner && secure->owner != owner)
+		if (secure && secure->owner && secure->owner != owner)
 			return secure->kept ? -EBUSY : -EAGAIN;
 	}
 
 	for (i = 0; i < num_mems; i++) {
 		secure = mems[i].secure;
+		if (!secure)
+			continue;
 		secure->owner = owner;
 		secure->kept = keep;
 		secure->claims++;
@@ -313,12 +337,15 @@ void *qseecom_tee_mem_va(const struct qseecom_tee_mem *mem)
 
 phys_addr_t qseecom_tee_mem_pa(const struct qseecom_tee_mem *mem)
 {
-	return mem->secure->addr + mem->offs;
+	return (mem->secure ? mem->secure->addr : mem->shm->paddr) + mem->offs;
 }
 
 /* Copy what userspace has written to the secure part, which has to be claimed. */
 void qseecom_tee_mem_to_secure(const struct qseecom_tee_mem *mem)
 {
+	if (!mem->secure)
+		return;
+
 	memcpy(qseecom_tee_mem_va(mem), mem->shm->kaddr + mem->offs, mem->size);
 	/* The secure world may have other memory attributes for it than we. */
 	dma_wmb();
@@ -327,6 +354,9 @@ void qseecom_tee_mem_to_secure(const struct qseecom_tee_mem *mem)
 /* Show userspace what the secure world has written. */
 void qseecom_tee_mem_from_secure(const struct qseecom_tee_mem *mem)
 {
+	if (!mem->secure)
+		return;
+
 	dma_rmb();
 	memcpy(mem->shm->kaddr + mem->offs, qseecom_tee_mem_va(mem), mem->size);
 }

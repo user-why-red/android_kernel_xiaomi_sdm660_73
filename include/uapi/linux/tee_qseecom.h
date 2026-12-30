@@ -59,6 +59,10 @@
  * response and to the buffers is there when the call returns.
  *
  * Calls that use the same shared memory wait for each other.
+ *
+ * A buffer can also be protected memory, from the DMA-BUF heap
+ * "protected,secure-video" or "protected,trusted-ui". TEE_IOC_SHM_REGISTER_FD
+ * turns it into shared memory for this device.
  */
 #define TEE_QSEECOM_CMD_SEND			0
 

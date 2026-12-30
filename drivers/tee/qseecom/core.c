@@ -86,6 +86,7 @@ static int qseecom_tee_probe(struct auxiliary_device *aux_dev,
 		goto err_unregister_supp;
 
 	auxiliary_set_drvdata(aux_dev, qt);
+	qseecom_tee_register_heaps(qt);
 
 	return 0;
 

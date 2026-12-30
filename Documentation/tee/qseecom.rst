@@ -111,3 +111,22 @@ Newer versions of the secure world also get a table of these places, and refuse
 all other addresses. Older ones can't tell, and an app that takes an address from
 its request may then be led to any memory. Only trusted programs should have
 access to the devices.
+
+Protected memory
+================
+
+Some apps produce data that Linux must not see, such as a decrypted video. They
+want memory that the hypervisor has taken away from Linux and given to the virtual
+machine for this kind of data. If the secure world can do that, the driver has two
+DMA-BUF heaps for it:
+
+``protected,secure-video``
+    For a compressed video that an app has decrypted and a video decoder reads.
+
+``protected,trusted-ui``
+    For what an app draws and the display controller shows.
+
+Userspace registers such a buffer with ``TEE_IOC_SHM_REGISTER_FD``, and can then
+pass it with a request like any other buffer. It can't be the request or the
+response itself, nor go with the answer of a listener. The driver for the hardware
+that reads the buffer has to support protected memory too.

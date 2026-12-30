@@ -5480,6 +5480,12 @@ static int camss_probe(struct platform_device *pdev)
 	if (ret < 0)
 		goto err_register_subdevs;
 
+	ret = v4l2_device_register_subdev_nodes(&camss->v4l2_dev);
+	if (ret < 0) {
+		dev_err(dev, "Failed to register subdev nodes: %d\n", ret);
+		goto err_register_subdevs;
+	}
+
 	ret = media_device_register(&camss->media_dev);
 	if (ret < 0) {
 		dev_err(dev, "Failed to register media device: %d\n", ret);

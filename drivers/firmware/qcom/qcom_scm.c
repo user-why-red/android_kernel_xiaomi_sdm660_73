@@ -1430,6 +1430,18 @@ int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 EXPORT_SYMBOL_GPL(qcom_scm_assign_mem);
 
 /**
+ * qcom_scm_assign_mem_available() - Check if memory can be assigned to other VMs.
+ *
+ * Return: true if qcom_scm_assign_mem() is supported, false if not.
+ */
+bool qcom_scm_assign_mem_available(void)
+{
+	return __qcom_scm_is_call_available(__scm->dev, QCOM_SCM_SVC_MP,
+					    QCOM_SCM_MP_ASSIGN);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_assign_mem_available);
+
+/**
  * qcom_scm_ocmem_lock_available() - is OCMEM lock/unlock interface available
  */
 bool qcom_scm_ocmem_lock_available(void)

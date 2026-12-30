@@ -338,6 +338,29 @@ static int v4l2_async_create_ancillary_links(struct v4l2_async_notifier *n,
 #endif
 }
 
+/*
+ * A sub-device that was found by another one, like the lens of a sensor, is
+ * bound after it. If userspace has the device node of the other one already, it
+ * needs this one too, the root notifier may never complete.
+ */
+static int v4l2_async_register_subdev_node(struct v4l2_async_notifier *n,
+					   struct v4l2_device *v4l2_dev,
+					   struct v4l2_subdev *sd)
+{
+#if IS_ENABLED(CONFIG_VIDEO_V4L2_SUBDEV_API)
+	bool read_only;
+
+	if (!n->sd || !n->sd->devnode)
+		return 0;
+
+	read_only = test_bit(V4L2_FL_SUBDEV_RO_DEVNODE, &n->sd->devnode->flags);
+
+	return __v4l2_device_register_subdev_node(v4l2_dev, sd, read_only);
+#else
+	return 0;
+#endif
+}
+
 static int v4l2_async_match_notify(struct v4l2_async_notifier *notifier,
 				   struct v4l2_device *v4l2_dev,
 				   struct v4l2_subdev *sd,
@@ -363,6 +386,14 @@ static int v4l2_async_match_notify(struct v4l2_async_notifier *notifier,
 	}
 
 	if (registered) {
+		ret = v4l2_async_register_subdev_node(notifier, v4l2_dev, sd);
+		if (ret) {
+			dev_dbg(notifier_dev(notifier),
+				"failed registering a device node for %s (%d)\n",
+				sd->name, ret);
+			goto err_call_unbind;
+		}
+
 		/*
 		 * Depending of the function of the entities involved, we may
 		 * want to create links between them (for example between a

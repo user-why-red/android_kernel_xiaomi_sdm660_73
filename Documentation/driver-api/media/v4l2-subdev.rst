@@ -280,6 +280,15 @@ callback is called. After all connections have been bound the .complete()
 callback is called. When a connection is removed from the system the
 ``.unbind()`` method is called. All three callbacks are optional.
 
+The ``.complete()`` callback is never called if one of the sub-devices is missing
+or its driver fails to probe. If the other ones can be used without it, as the
+cameras of a phone can, the driver shouldn't wait for ``.complete()`` to make them
+available to userspace. It can do that in ``.bound()``, one sub-device at a time:
+first register the device node with :c:func:`v4l2_device_register_subdev_node`,
+then create the links to the sub-device. Sub-devices that are bound to the
+notifier of a sub-device which already has a device node, such as the lens and
+the flash of a sensor, get theirs from the V4L2 core.
+
 Drivers can store any type of custom data in their driver-specific
 :c:type:`v4l2_async_connection` wrapper. If any of that data requires special
 handling when the structure is freed, drivers must implement the ``.destroy()``

@@ -457,6 +457,15 @@
 };
 
 &cci {
+	/*
+	 * The rear and front camera pins are the same for every sensor that can
+	 * be behind them, and are needed to find out which one it is.
+	 */
+	pinctrl-0 = <&cci0_default &cci1_default
+		     &cam_mclk0_default &cam_rear_reset_default
+		     &cam_mclk1_default &cam_front_reset_default>;
+	pinctrl-names = "default";
+
 	status = "okay";
 };
 
@@ -513,8 +522,6 @@
 		assigned-clock-rates = <24000000>;
 
 		reset-gpios = <&tlmm 48 GPIO_ACTIVE_LOW>;
-		pinctrl-0 = <&cam_mclk0_default &cam_rear_reset_default>;
-		pinctrl-names = "default";
 
 		vana-supply = <&cam_rear_avdd_2p8>;
 		vdig-supply = <&cam_rear_dvdd_1p2>;
@@ -546,8 +553,6 @@
 		assigned-clock-rates = <24000000>;
 
 		reset-gpios = <&tlmm 47 GPIO_ACTIVE_LOW>;
-		pinctrl-0 = <&cam_mclk1_default &cam_front_reset_default>;
-		pinctrl-names = "default";
 
 		vana-supply = <&cam_rear_avdd_2p8>;
 		vdig-supply = <&cam_front_dvdd>;

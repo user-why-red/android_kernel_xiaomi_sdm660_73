@@ -1938,7 +1938,7 @@ void msm_vfe_genpd_cleanup(struct vfe_device *vfe)
 	if (vfe->genpd_link)
 		device_link_del(vfe->genpd_link);
 
-	if (vfe->genpd)
+	if (!IS_ERR_OR_NULL(vfe->genpd))
 		dev_pm_domain_detach(vfe->genpd, true);
 }
 

@@ -63,6 +63,9 @@ struct camera_power {
 
 static const struct of_device_id camera_of_match[] = {
 	{
+		.compatible = "ovti,ov13855",
+		.data = &(const struct camera_chip_id) { 0x300b, 0xd855 },
+	}, {
 		.compatible = "samsung,s5k2l7",
 		.data = &(const struct camera_chip_id) { 0x0000, 0x20c7 },
 	}, {

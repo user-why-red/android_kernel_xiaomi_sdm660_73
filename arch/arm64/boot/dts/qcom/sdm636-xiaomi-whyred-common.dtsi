@@ -430,9 +430,19 @@
 		port@0 {
 			reg = <0>;
 
-			camss_csiphy0_ep: endpoint {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			camss_csiphy0_imx486_ep: endpoint@0 {
+				reg = <0>;
 				data-lanes = <0 1 2 3>;
-				remote-endpoint = <&cam_rear_ep>;
+				remote-endpoint = <&cam_rear_imx486_ep>;
+			};
+
+			camss_csiphy0_s5k2l7_ep: endpoint@1 {
+				reg = <1>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&cam_rear_s5k2l7_ep>;
 			};
 		};
 
@@ -448,9 +458,19 @@
 		port@2 {
 			reg = <2>;
 
-			camss_csiphy2_ep: endpoint {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			camss_csiphy2_imx376_ep: endpoint@0 {
+				reg = <0>;
 				data-lanes = <0 1 2 3>;
-				remote-endpoint = <&cam_front_ep>;
+				remote-endpoint = <&cam_front_imx376_ep>;
+			};
+
+			camss_csiphy2_ov13855_ep: endpoint@1 {
+				reg = <1>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&cam_front_ov13855_ep>;
 			};
 		};
 	};
@@ -505,11 +525,31 @@
 &cci_i2c1 {
 	vbus-supply = <&vreg_l11a_1p8>;
 
-	cam_rear_vcm: actuator@c {
+	/*
+	 * The phone was built with different camera modules. The prober finds
+	 * out which ones are there and enables the nodes of the sensor and of
+	 * its lens.
+	 */
+
+	/* Lens of the rear camera with the IMX486 */
+	cam_rear_dw9714v: actuator@c {
 		compatible = "dongwoon,dw9714v";
 		reg = <0x0c>;
 
 		vdd-supply = <&cam_vaf>;
+
+		status = "fail-needs-probe";
+	};
+
+	/* Lens of the rear camera with the S5K2L7 */
+	cam_rear_ak7374: actuator2@c {
+		compatible = "asahi-kasei,ak7374";
+		reg = <0x0c>;
+
+		vdd-supply = <&cam_vaf>;
+		vio-supply = <&vreg_l11a_1p8>;
+
+		status = "fail-needs-probe";
 	};
 
 	/* Rear camera */
@@ -527,18 +567,53 @@
 		vdig-supply = <&cam_rear_dvdd_1p2>;
 		vif-supply = <&vreg_l11a_1p8>;
 
-		lens-focus = <&cam_rear_vcm>;
+		lens-focus = <&cam_rear_dw9714v>;
 		flash-leds = <&rear_flash_led>;
 
 		orientation = <1>;
 		rotation = <270>;
 
+		status = "fail-needs-probe";
+
 		port {
-			cam_rear_ep: endpoint {
+			cam_rear_imx486_ep: endpoint {
 				data-lanes = <1 2 3 4>;
 				link-frequencies = /bits/ 64 <498000000 450000000
 							      420000000 288000000>;
-				remote-endpoint = <&camss_csiphy0_ep>;
+				remote-endpoint = <&camss_csiphy0_imx486_ep>;
+			};
+		};
+	};
+
+	/* Rear camera */
+	camera2@10 {
+		compatible = "samsung,s5k2l7";
+		reg = <0x10>;
+
+		clocks = <&mmcc CAMSS_MCLK0_CLK>;
+		assigned-clocks = <&mmcc CAMSS_MCLK0_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		reset-gpios = <&tlmm 48 GPIO_ACTIVE_LOW>;
+
+		vdda-supply = <&cam_rear_avdd_2p8>;
+		vddd-supply = <&cam_rear_dvdd_1p2>;
+		vddio-supply = <&vreg_l11a_1p8>;
+
+		lens-focus = <&cam_rear_ak7374>;
+		flash-leds = <&rear_flash_led>;
+
+		orientation = <1>;
+		rotation = <270>;
+
+		status = "fail-needs-probe";
+
+		port {
+			cam_rear_s5k2l7_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <666000000 451500000
+							      351000000>;
+				remote-endpoint = <&camss_csiphy0_s5k2l7_ep>;
 			};
 		};
 	};
@@ -563,11 +638,44 @@
 		orientation = <0>;
 		rotation = <270>;
 
+		status = "fail-needs-probe";
+
 		port {
-			cam_front_ep: endpoint {
+			cam_front_imx376_ep: endpoint {
 				data-lanes = <1 2 3 4>;
 				link-frequencies = /bits/ 64 <218250000>;
-				remote-endpoint = <&camss_csiphy2_ep>;
+				remote-endpoint = <&camss_csiphy2_imx376_ep>;
+			};
+		};
+	};
+
+	/* Front camera */
+	camera@36 {
+		compatible = "ovti,ov13855";
+		reg = <0x36>;
+
+		clocks = <&mmcc CAMSS_MCLK1_CLK>;
+		assigned-clocks = <&mmcc CAMSS_MCLK1_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		reset-gpios = <&tlmm 47 GPIO_ACTIVE_LOW>;
+
+		avdd-supply = <&cam_rear_avdd_2p8>;
+		dvdd-supply = <&cam_front_dvdd>;
+		dovdd-supply = <&vreg_l11a_1p8>;
+
+		flash-leds = <&front_flash_led>;
+
+		orientation = <0>;
+		rotation = <270>;
+
+		status = "fail-needs-probe";
+
+		port {
+			cam_front_ov13855_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <540000000 270000000>;
+				remote-endpoint = <&camss_csiphy2_ov13855_ep>;
 			};
 		};
 	};

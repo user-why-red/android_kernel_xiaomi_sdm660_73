@@ -472,6 +472,12 @@
 				data-lanes = <0 1 2 3>;
 				remote-endpoint = <&cam_front_ov13855_ep>;
 			};
+
+			camss_csiphy2_s5k3l8_ep: endpoint@2 {
+				reg = <2>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&cam_front_s5k3l8_ep>;
+			};
 		};
 	};
 };
@@ -645,6 +651,37 @@
 				data-lanes = <1 2 3 4>;
 				link-frequencies = /bits/ 64 <218250000>;
 				remote-endpoint = <&camss_csiphy2_imx376_ep>;
+			};
+		};
+	};
+
+	/* Front camera */
+	camera@2d {
+		compatible = "samsung,s5k3l8";
+		reg = <0x2d>;
+
+		clocks = <&mmcc CAMSS_MCLK1_CLK>;
+		assigned-clocks = <&mmcc CAMSS_MCLK1_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		reset-gpios = <&tlmm 47 GPIO_ACTIVE_LOW>;
+
+		vdda-supply = <&cam_rear_avdd_2p8>;
+		vddio-supply = <&vreg_l11a_1p8>;
+		vddd-supply = <&cam_front_dvdd>;
+
+		flash-leds = <&front_flash_led>;
+
+		orientation = <0>;
+		rotation = <270>;
+
+		status = "fail-needs-probe";
+
+		port {
+			cam_front_s5k3l8_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <562000000>;
+				remote-endpoint = <&camss_csiphy2_s5k3l8_ep>;
 			};
 		};
 	};
